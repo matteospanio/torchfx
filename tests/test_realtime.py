@@ -1044,7 +1044,9 @@ class TestImports:
 
     def test_invalid_attribute(self) -> None:
         with pytest.raises((AttributeError, ImportError)):
-            from torchfx.realtime import NonExistentClass  # noqa: F401  # type: ignore[attr-defined]
+            from torchfx.realtime import (
+                NonExistentClass,
+            )  # noqa: F401  # type: ignore[attr-defined]
 
 
 class TestIIRFilterFixes:

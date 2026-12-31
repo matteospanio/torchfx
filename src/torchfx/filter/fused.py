@@ -149,8 +149,8 @@ class FusedSOSCascade(FX):
         from torchfx.filter.sos import SOSFilter
 
         if isinstance(chain, nn.Sequential):
-            filters = [m for m in chain if isinstance(m, (IIR, Biquad, SOSFilter))]
-        elif isinstance(chain, (IIR, Biquad, SOSFilter)):
+            filters = [m for m in chain if isinstance(m, IIR | Biquad | SOSFilter)]
+        elif isinstance(chain, IIR | Biquad | SOSFilter):
             filters = [chain]
         else:
             raise TypeError(
@@ -214,7 +214,7 @@ def build_fused_plan(pipeline: Sequence[nn.Module]) -> list[nn.Module]:
         pending_gain = 1.0
 
     for module in pipeline:
-        if isinstance(module, (IIR, Biquad, SOSFilter)):
+        if isinstance(module, IIR | Biquad | SOSFilter):
             iir_run.append(module)
         else:
             factor = module._linear_gain() if isinstance(module, Gain) else None

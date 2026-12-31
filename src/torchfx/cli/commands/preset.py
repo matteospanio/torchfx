@@ -128,7 +128,7 @@ def preset_save_cmd(
     def _toml_literal(v: int | float | bool | str) -> str:
         if isinstance(v, bool):
             return "true" if v else "false"
-        if isinstance(v, (int, float)):
+        if isinstance(v, int | float):
             return repr(v)
         escaped = v.replace("\\", "\\\\").replace('"', '\\"')
         return f'"{escaped}"'

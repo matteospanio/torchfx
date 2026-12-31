@@ -429,7 +429,7 @@ class AbstractFilter(FX, abc.ABC):
     _params_dirty: bool = True
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if not name.startswith("_") and not isinstance(value, (torch.Tensor, nn.Module)):
+        if not name.startswith("_") and not isinstance(value, torch.Tensor | nn.Module):
             object.__setattr__(self, "_params_dirty", True)
         if name == "_sos":
             object.__setattr__(self, "_sos_device_cache", None)
@@ -449,10 +449,10 @@ class AbstractFilter(FX, abc.ABC):
             if k.startswith("_"):
                 continue
             v = self.__dict__[k]
-            if isinstance(v, (int, float, complex, str, bool, type(None))):
+            if isinstance(v, int | float | complex | str | bool | type(None)):
                 items.append((k, v))
-            elif isinstance(v, (tuple, list)) and all(
-                isinstance(e, (int, float, str, bool)) for e in v
+            elif isinstance(v, tuple | list) and all(
+                isinstance(e, int | float | str | bool) for e in v
             ):
                 items.append((k, tuple(v)))
         return tuple(items)

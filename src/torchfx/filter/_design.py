@@ -631,9 +631,7 @@ def design_firwin(
     """
     if num_taps < 1:
         raise ValueError(f"num_taps must be >= 1; got {num_taps}.")
-    cutoff_list = (
-        [float(cutoff)] if isinstance(cutoff, (int, float)) else [float(c) for c in cutoff]
-    )
+    cutoff_list = [float(cutoff)] if isinstance(cutoff, int | float) else [float(c) for c in cutoff]
     if not cutoff_list:
         raise ValueError("Cutoff sequence must not be empty.")
 

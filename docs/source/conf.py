@@ -6,7 +6,7 @@ author = "Matteo Spanio"
 try:
     release = _pkg_version("torchfx")
 except PackageNotFoundError:
-    release = "0.9.0"
+    release = "0.10.0"
 
 extensions = [
     "sphinx.ext.autodoc",
