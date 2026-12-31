@@ -26,14 +26,14 @@ def _run(x, sos, simd: bool):
     os.environ.pop("TORCHFX_FORCE_SIMD", None)
     os.environ["TORCHFX_FORCE_SIMD" if simd else "TORCHFX_NO_SIMD"] = "1"
     try:
-        y, sx, sy = parallel_iir_forward(x, sos, None, None, sos_cpu=sos)
+        y, state = parallel_iir_forward(x, sos, None, sos_cpu=sos)
     finally:
         for k, v in keep.items():
             if v is None:
                 os.environ.pop(k, None)
             else:
                 os.environ[k] = v
-    return y, sx, sy
+    return y, state
 
 
 def _cascade(k: int) -> np.ndarray:
@@ -50,8 +50,8 @@ def test_simd_matches_scalar_and_scipy(dtype, k, c):
     x = torch.randn(c, t, generator=g, dtype=dtype)
     sos = torch.tensor(sos_np, dtype=dtype)
 
-    scalar, _, _ = _run(x, sos, simd=False)
-    simd, _, _ = _run(x, sos, simd=True)
+    scalar, _ = _run(x, sos, simd=False)
+    simd, _ = _run(x, sos, simd=True)
 
     # Same math, same order -> tight; both within a float bound of the scipy reference.
     tol = {"rtol": 1e-5, "atol": 1e-6} if dtype == torch.float32 else {"rtol": 1e-12, "atol": 1e-13}
@@ -71,15 +71,15 @@ def test_simd_streaming_state_continuity():
     x = torch.randn(c, t, dtype=torch.float64, generator=g)
     sos = torch.tensor(sos_np, dtype=torch.float64)
 
-    whole, _, _ = _run(x, sos, simd=True)
+    whole, _ = _run(x, sos, simd=True)
 
     prev = os.environ.get("TORCHFX_FORCE_SIMD")
     os.environ["TORCHFX_FORCE_SIMD"] = "1"
     try:
-        sx = sy = None
+        state = None
         outs = []
         for chunk in x.split(700, dim=1):
-            y, sx, sy = parallel_iir_forward(chunk, sos, sx, sy, sos_cpu=sos)
+            y, state = parallel_iir_forward(chunk, sos, state, sos_cpu=sos)
             outs.append(y)
         streamed = torch.cat(outs, dim=1)
     finally:

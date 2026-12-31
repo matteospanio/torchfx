@@ -147,18 +147,34 @@ def _zpk_to_sos(z: list[complex], p: list[complex], k: complex) -> Tensor:
     z = z + [complex(0.0, 0.0)] * (target - n_z)
     p = p + [complex(0.0, 0.0)] * (target - n_p)
 
-    # Reshape into pairs and reorder so the section closest to the unit circle
-    # is last (matches scipy's cascade-stability ordering).
+    # Reshape into pairs and pair each pole pair with its nearest zero pair
+    # (starting from the poles closest to the unit circle, matching scipy's
+    # zpk2sos nearest-pairing heuristic for cascade dynamic range).
     pole_pairs = [(p[2 * i], p[2 * i + 1]) for i in range(n_sections)]
     zero_pairs = [(z[2 * i], z[2 * i + 1]) for i in range(n_sections)]
     distances = [min(abs(abs(p1) - 1.0), abs(abs(p2) - 1.0)) for p1, p2 in pole_pairs]
-    order = sorted(range(n_sections), key=lambda i: -distances[i])
+    # Closest to unit circle first for pairing, then reversed so closest is last.
+    closest_first = sorted(range(n_sections), key=lambda i: distances[i])
+    remaining_zeros = list(range(n_sections))
+    paired_sections: list[tuple[tuple[complex, complex], tuple[complex, complex]]] = []
+    for pi in closest_first:
+        p1, p2 = pole_pairs[pi]
+        best_zi = min(
+            remaining_zeros,
+            key=lambda zi: min(
+                abs(p1 - zero_pairs[zi][0]),
+                abs(p1 - zero_pairs[zi][1]),
+                abs(p2 - zero_pairs[zi][0]),
+                abs(p2 - zero_pairs[zi][1]),
+            ),
+        )
+        remaining_zeros.remove(best_zi)
+        paired_sections.append((zero_pairs[best_zi], (p1, p2)))
+    paired_sections.reverse()
 
     rows: list[list[float]] = []
     k_real = k.real
-    for idx, i in enumerate(order):
-        z1, z2 = zero_pairs[i]
-        p1, p2 = pole_pairs[i]
+    for idx, ((z1, z2), (p1, p2)) in enumerate(paired_sections):
         # b = (s - z1) * (s - z2) = s^2 - (z1+z2)*s + z1*z2
         b0, b1, b2 = 1.0, -(z1 + z2).real, (z1 * z2).real
         a0, a1, a2 = 1.0, -(p1 + p2).real, (p1 * p2).real
@@ -434,6 +450,10 @@ def _ellipap(
     """
     if order < 0:
         raise ValueError("Filter order must be a nonnegative integer")
+    if rp_db <= 0.0 or rs_db <= 0.0 or rp_db >= rs_db:
+        raise ValueError(
+            f"Elliptic filter requires 0 < rp_db < rs_db; got rp_db={rp_db}, rs_db={rs_db}."
+        )
     if order == 0:
         return [], [], complex(10 ** (-rp_db / 20.0), 0.0)
     if order == 1:
@@ -522,21 +542,21 @@ def _window(window: str, n: int) -> Tensor:
     fftbins=False)."""
     if n == 1:
         return torch.ones(1, dtype=torch.float64)
-    k = torch.arange(n, dtype=torch.float64)
-    n_minus_1 = n - 1
-    two_pi_k = 2.0 * math.pi * k / n_minus_1
-    four_pi_k = 4.0 * math.pi * k / n_minus_1
-    six_pi_k = 6.0 * math.pi * k / n_minus_1
-    eight_pi_k = 8.0 * math.pi * k / n_minus_1
-
     if window == "boxcar":
         return torch.ones(n, dtype=torch.float64)
+
+    k = torch.arange(n, dtype=torch.float64)
+    n_minus_1 = n - 1
+
     if window == "hann":
+        two_pi_k = 2.0 * math.pi * k / n_minus_1
         return 0.5 - 0.5 * torch.cos(two_pi_k)
     if window == "hamming":
+        two_pi_k = 2.0 * math.pi * k / n_minus_1
         return 0.54 - 0.46 * torch.cos(two_pi_k)
     if window == "blackman":
-        return 0.42 - 0.5 * torch.cos(two_pi_k) + 0.08 * torch.cos(four_pi_k)
+        two_pi_k = 2.0 * math.pi * k / n_minus_1
+        return 0.42 - 0.5 * torch.cos(two_pi_k) + 0.08 * torch.cos(2.0 * two_pi_k)
     if window == "bartlett":
         m = (n - 1) / 2.0
         return 1.0 - torch.abs(k - m) / m
@@ -544,19 +564,21 @@ def _window(window: str, n: int) -> Tensor:
         x = k / n_minus_1
         return 0.62 - 0.48 * torch.abs(x - 0.5) + 0.38 * torch.cos(2.0 * math.pi * (x - 0.5))
     if window == "nuttall":
+        two_pi_k = 2.0 * math.pi * k / n_minus_1
         return (
             0.3635819
             - 0.4891775 * torch.cos(two_pi_k)
-            + 0.1365995 * torch.cos(four_pi_k)
-            - 0.0106411 * torch.cos(six_pi_k)
+            + 0.1365995 * torch.cos(2.0 * two_pi_k)
+            - 0.0106411 * torch.cos(3.0 * two_pi_k)
         )
     if window == "flattop":
+        two_pi_k = 2.0 * math.pi * k / n_minus_1
         return (
             0.21557895
             - 0.41663158 * torch.cos(two_pi_k)
-            + 0.277263158 * torch.cos(four_pi_k)
-            - 0.083578947 * torch.cos(six_pi_k)
-            + 0.006947368 * torch.cos(eight_pi_k)
+            + 0.277263158 * torch.cos(2.0 * two_pi_k)
+            - 0.083578947 * torch.cos(3.0 * two_pi_k)
+            + 0.006947368 * torch.cos(4.0 * two_pi_k)
         )
     if window == "parzen":
         m = (n - 1) / 2.0
@@ -570,7 +592,7 @@ def _window(window: str, n: int) -> Tensor:
     if window == "kaiser":
         beta = 0.5
         m = (n - 1) / 2.0
-        arg = beta * torch.sqrt(1.0 - ((k - m) / m) ** 2)
+        arg = beta * torch.sqrt((1.0 - ((k - m) / m) ** 2).clamp(min=0.0))
         result: Tensor = torch.special.i0(arg) / torch.special.i0(
             torch.tensor(beta, dtype=torch.float64)
         )
@@ -607,6 +629,8 @@ def design_firwin(
         Kaiser ``beta``.
 
     """
+    if num_taps < 1:
+        raise ValueError(f"num_taps must be >= 1; got {num_taps}.")
     cutoff_list = (
         [float(cutoff)] if isinstance(cutoff, (int, float)) else [float(c) for c in cutoff]
     )
@@ -618,6 +642,9 @@ def design_firwin(
     for wc in cutoff_norm:
         if not 0.0 < wc < 1.0:
             raise ValueError(f"Cutoff frequency must be in (0, fs/2); got {wc * nyq} with fs={fs}.")
+    for prev, curr in zip(cutoff_norm, cutoff_norm[1:], strict=False):
+        if prev >= curr:
+            raise ValueError(f"Cutoff frequencies must be strictly increasing; got {cutoff_list}.")
 
     pass_nyquist = bool(pass_zero) ^ (len(cutoff_norm) % 2 == 1)
     if pass_nyquist and num_taps % 2 == 0:
@@ -648,10 +675,13 @@ def design_firwin(
     if isinstance(window, tuple):
         win_name, win_param = window
         if win_name == "kaiser":
-            arg = win_param * torch.sqrt(1.0 - ((n - alpha) / alpha) ** 2)
-            w = torch.special.i0(arg) / torch.special.i0(
-                torch.tensor(win_param, dtype=torch.float64)
-            )
+            if num_taps == 1:
+                w = torch.ones(1, dtype=torch.float64)
+            else:
+                arg = win_param * torch.sqrt((1.0 - ((n - alpha) / alpha) ** 2).clamp(min=0.0))
+                w = torch.special.i0(arg) / torch.special.i0(
+                    torch.tensor(win_param, dtype=torch.float64)
+                )
         else:
             raise ValueError(f"Tuple windows only supported for 'kaiser'; got {win_name!r}.")
     else:

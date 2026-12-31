@@ -144,7 +144,9 @@ class LearnableLowpass(LearnableFilter):
         return self._log_q.exp()
 
     def sos(self) -> Tensor:
-        return rbj_lowpass_sos(self.cutoff, self.q, self._require_fs())
+        fs = self._require_fs()
+        cutoff = self.cutoff.clamp(min=1e-3, max=0.499 * fs)
+        return rbj_lowpass_sos(cutoff, self.q, fs)
 
 
 class LearnableHighpass(LearnableFilter):
@@ -164,7 +166,9 @@ class LearnableHighpass(LearnableFilter):
         return self._log_q.exp()
 
     def sos(self) -> Tensor:
-        return rbj_highpass_sos(self.cutoff, self.q, self._require_fs())
+        fs = self._require_fs()
+        cutoff = self.cutoff.clamp(min=1e-3, max=0.499 * fs)
+        return rbj_highpass_sos(cutoff, self.q, fs)
 
 
 class LearnablePeaking(LearnableFilter):
@@ -191,7 +195,9 @@ class LearnablePeaking(LearnableFilter):
         return self._log_q.exp()
 
     def sos(self) -> Tensor:
-        return rbj_peaking_sos(self.frequency, self.q, self.gain_db, self._require_fs())
+        fs = self._require_fs()
+        freq = self.frequency.clamp(min=1e-3, max=0.499 * fs)
+        return rbj_peaking_sos(freq, self.q, self.gain_db, fs)
 
 
 class LearnableParametricEQ(LearnableFilter):

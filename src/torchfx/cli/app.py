@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import typer
 
-from cli.commands import compile as compile_mod
-from cli.commands import info, pipeline, play, preset, process, record, sox, watch
-from cli.repl import interactive_cmd
+from torchfx.cli.commands import compile as compile_mod
+from torchfx.cli.commands import info, pipeline, play, preset, process, record, sox, watch
+from torchfx.cli.repl import interactive_cmd
 
 # ---------------------------------------------------------------------------
 # Root application
@@ -26,7 +26,19 @@ app = typer.Typer(
 # ---------------------------------------------------------------------------
 
 
-@app.callback()
+def _version_callback(value: bool) -> None:
+    if value:
+        from importlib.metadata import version
+
+        try:
+            ver = version("torchfx")
+        except Exception:
+            ver = "unknown"
+        typer.echo(f"torchfx {ver}")
+        raise typer.Exit()
+
+
+@app.callback(invoke_without_command=True)
 def _global_callback(
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Enable verbose (DEBUG) logging."),
     device: str = typer.Option(
@@ -37,6 +49,14 @@ def _global_callback(
         "--config",
         "-c",
         help="Path to a TOML configuration file.",
+    ),
+    version: bool = typer.Option(  # noqa: ARG001
+        False,
+        "--version",
+        "-V",
+        callback=_version_callback,
+        is_eager=True,
+        help="Show version and exit.",
     ),
 ) -> None:
     """Configure global settings before any subcommand runs."""
@@ -104,34 +124,3 @@ app.add_typer(preset_app, name="preset")
 # Phase 2: interactive REPL and watch mode
 app.command(name="interactive", help="Launch the interactive REPL.")(interactive_cmd)
 app.command(name="watch", help="Watch a directory and auto-process files.")(watch.watch_cmd)
-
-
-# ---------------------------------------------------------------------------
-# Version callback
-# ---------------------------------------------------------------------------
-
-
-def _version_callback(value: bool) -> None:
-    if value:
-        from importlib.metadata import version
-
-        try:
-            ver = version("torchfx")
-        except Exception:
-            ver = "unknown"
-        typer.echo(f"torchfx {ver}")
-        raise typer.Exit()
-
-
-@app.callback(invoke_without_command=True)
-def _main(
-    version: bool = typer.Option(  # noqa: ARG001
-        False,
-        "--version",
-        "-V",
-        callback=_version_callback,
-        is_eager=True,
-        help="Show version and exit.",
-    ),
-) -> None:
-    """TorchFX — GPU-accelerated audio DSP from the command line."""

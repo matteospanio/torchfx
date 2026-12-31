@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Direct Form II Transposed (DF2T) internal IIR state.** Unified native CPU and
+  CUDA IIR/SOS/biquad kernels on a single DF2T state tensor (`[C, 2]` / `[K, C, 2]`),
+  halving state memory, eliminating cross-tile input lookback in the CUDA parallel
+  scan, and aligning 1:1 with `fluxion-dsp`.
+- **Moved CLI into `torchfx.cli`.** Relocated the top-level `src/cli` package to
+  `src/torchfx/cli` (`torchfx = "torchfx.cli.__main__:main"`) and declared
+  `[project.optional-dependencies]` (`cli`, `realtime`, `all`).
+
+### Fixed
+
+- **CUDA kernel safety & correctness.** Added `CUDAGuard`, `C10_CUDA_KERNEL_LAUNCH_CHECK()`,
+  `int64_t` indexing, zero-length/channel guards, `__ldcg` cache-bypass reads in the
+  decoupled-lookback scan, and removed `-ffast-math`/`/fp:fast` in favor of IEEE-safe
+  `-O3 -fno-math-errno -fno-trapping-math` with RAII FTZ/DAZ on CPU.
+- **CPU & GPU performance.** Migrated CPU kernels from OpenMP to `at::parallel_for`;
+  added fused O(T) monotonic-deque look-ahead in CPU `Limiter`; added `log2`/`exp2` +
+  linear knee bypass in `Compressor`/`Expander`; added single-launch device-resident
+  `fused_sos_sequential_kernel` on CUDA; eliminated redundant FIR redesigns and
+  replaced DDSP FIR adjoint double-flip with a 3-term vectorized anti-causal pass.
+- **Realtime, DSP, and CLI fixes.** Added zero-allocation `TensorRingBuffer.read_into`,
+  fixed `StreamProcessor` overlap tail duplication and stateful overlap guard, fixed
+  `SoundDeviceBackend` blocking `read()`/`write()` and keyword-only `status` callbacks,
+  fixed `CudaGraphRunner` state reset across submodules, fixed `DesignableFIR`
+  parameter dirtying, fixed `Gain(0, gain_type="power")`, and hardened CLI `record`,
+  `preset`, `compile`, `watch`, `sox`, and `repl`.
+
 ## [0.9.0] - 2026-11-07
 
 ### Added

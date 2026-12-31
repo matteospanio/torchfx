@@ -133,6 +133,8 @@ class RealtimeProcessor:
     ) -> None:
         validate_sample_rate(config.sample_rate)
         validate_positive(config.buffer_size, "buffer_size")
+        if config.channels_in == 0 and config.channels_out == 0:
+            raise ValueError("StreamConfig must have at least one input or output channel")
         if ring_blocks < 2:
             raise ValueError(
                 f"ring_blocks must be at least 2 (got {ring_blocks}); "
@@ -147,12 +149,13 @@ class RealtimeProcessor:
         self._prime_output = prime_output
         self._start_worker = start_worker
 
-        # Configure effects with sample rate (same pattern as Wave.__or__)
+        # Configure effects with sample rate via shared helper and build fused plan
+        from torchfx._config import apply_fs
+        from torchfx.filter.fused import build_fused_plan
+
         for effect in self._effects:
-            if hasattr(effect, "fs") and effect.fs is None:
-                effect.fs = config.sample_rate
-            if isinstance(effect, AbstractFilter) and not effect._has_computed_coeff:
-                effect.compute_coefficients()
+            apply_fs(effect, config.sample_rate)
+        self._plan: list[nn.Module] = build_fused_plan(self._effects)
 
         # Ring buffers. Capacity is rounded up to next power of 2 by
         # TensorRingBuffer; we request ring_blocks * buffer_size so the
@@ -163,6 +166,10 @@ class RealtimeProcessor:
         capacity = ring_blocks * config.buffer_size
         self._input_buffer = TensorRingBuffer(capacity, ch_in)
         self._output_buffer = TensorRingBuffer(capacity, ch_out)
+        # Pre-allocated scratch chunks for zero-allocation audio callback and worker reads
+        self._dsp_chunk = torch.empty(ch_in, config.buffer_size, dtype=torch.float32)
+        self._cb_chunk = torch.empty(ch_out, config.buffer_size, dtype=torch.float32)
+        self._reset_requested = False
 
         # Thread-safe parameter updates: pending dicts drained at each DSP worker
         # iteration. ``_pending_params`` are instant; ``_pending_ramps`` request a
@@ -263,6 +270,9 @@ class RealtimeProcessor:
         self._stop_event.clear()
         self._input_event.clear()
         self._worker_error = None
+        self._input_buffer.clear()
+        self._output_buffer.clear()
+        self._reset_requested = False
 
         # Prime the output ring with one block of silence so the first
         # audio callback never has to underflow.
@@ -328,15 +338,16 @@ class RealtimeProcessor:
 
         self._running = False
         try:
-            self._backend.stop()
+            try:
+                self._backend.stop()
+            finally:
+                self._backend.close()
         finally:
-            self._backend.close()
-
-        self._stop_event.set()
-        self._input_event.set()
-        if self._worker_thread is not None:
-            self._worker_thread.join(timeout=1.0)
-            self._worker_thread = None
+            self._stop_event.set()
+            self._input_event.set()
+            if self._worker_thread is not None:
+                self._worker_thread.join(timeout=1.0)
+                self._worker_thread = None
 
         if self._worker_error is not None:
             err = self._worker_error
@@ -399,9 +410,9 @@ class RealtimeProcessor:
         return self._effects[idx], parts[1]
 
     def _set_effect_attr(self, effect: FX, attr: str, value: Any, *, reset: bool) -> None:
-        """Set ``effect.attr`` and (for filters) recompute coefficients.
+        """Set ``effect.attr`` and (for filters/dynamics) recompute coefficients.
 
-        ``reset=True`` clears DF1 state (a deliberate one-off change); ``reset=False``
+        ``reset=True`` clears state (a deliberate one-off change); ``reset=False``
         preserves it (a ramp step) so a swept filter does not restart each block.
 
         """
@@ -410,9 +421,25 @@ class RealtimeProcessor:
             effect.compute_coefficients()
             effect._coeff_fs = getattr(effect, "fs", None)
             effect._coeff_fingerprint = effect._design_fingerprint()
+            effect._params_dirty = False
             # _sos_device_cache lives on the IIR/Biquad subclasses (not AbstractFilter);
             # invalidate it so the next forward re-caches the recomputed coefficients.
             cast(Any, effect)._sos_device_cache = None
+            # Keep any FusedSOSCascade in self._plan synchronized with child updates.
+            from torchfx.filter.fused import FusedSOSCascade
+
+            for stage in self._plan:
+                if isinstance(stage, FusedSOSCascade) and effect in stage._filters:
+                    stage._sos = stage._build_sos()
+                    stage._sos_device_cache = None
+                    if reset:
+                        stage.reset_state()
+            if reset:
+                reset_state = getattr(effect, "reset_state", None)
+                if callable(reset_state):
+                    reset_state()
+        elif hasattr(effect, "_compute_coeffs") and getattr(effect, "fs", None) is not None:
+            cast(Any, effect)._compute_coeffs()
             if reset:
                 reset_state = getattr(effect, "reset_state", None)
                 if callable(reset_state):
@@ -548,24 +575,29 @@ class RealtimeProcessor:
 
         """
         available = self._output_buffer.available_read
-        out_channels = output_data.shape[0]
-        in_channels = self._output_buffer.channels
+        use_scratch = frame_count <= self._cb_chunk.shape[1]
 
         if available >= frame_count:
-            chunk = self._output_buffer.read(frame_count)
+            if use_scratch:
+                chunk = self._cb_chunk[:, :frame_count]
+                self._output_buffer.read_into(chunk)
+            else:
+                chunk = self._output_buffer.read(frame_count)
             self._copy_with_channel_adapt(chunk, output_data)
             return
 
         # Underflow: copy what we have, zero the rest.
         if available > 0:
-            chunk = self._output_buffer.read(available)
+            if available <= self._cb_chunk.shape[1]:
+                chunk = self._cb_chunk[:, :available]
+                self._output_buffer.read_into(chunk)
+            else:
+                chunk = self._output_buffer.read(available)
             head = output_data[:, :available]
             self._copy_with_channel_adapt(chunk, head)
         output_data[:, available:].zero_()
         self._output_underflow_count += 1
         self._xrun_count += 1
-        # Silence the unused-variable lints from out/in_channels.
-        del out_channels, in_channels
 
     @staticmethod
     def _copy_with_channel_adapt(src: Tensor, dst: Tensor) -> None:
@@ -634,6 +666,17 @@ class RealtimeProcessor:
         chunks_processed = 0
 
         while True:
+            if self._reset_requested:
+                self._reset_requested = False
+                for stage in self._plan:
+                    reset_fn = getattr(stage, "reset_state", None)
+                    if callable(reset_fn):
+                        reset_fn()
+                for effect in self._effects:
+                    reset_fn = getattr(effect, "reset_state", None)
+                    if callable(reset_fn):
+                        reset_fn()
+
             if self._input_buffer.available_read < chunk_size:
                 break
             if self._output_buffer.available_write < chunk_size:
@@ -643,20 +686,24 @@ class RealtimeProcessor:
                 break
 
             self._apply_pending_params()
-            chunk = self._input_buffer.read(chunk_size)
+            self._input_buffer.read_into(self._dsp_chunk)
 
-            x = chunk
-            for effect in self._effects:
-                x = effect(x)
+            x = self._dsp_chunk
+            for stage in self._plan:
+                x = stage(x)
 
             if x.shape[-1] != chunk_size:
                 raise RealtimeError(
                     f"RealtimeProcessor requires chunk-length-preserving effects, "
-                    f"but {type(effect).__name__} changed length from "
+                    f"but {type(stage).__name__} changed length from "
                     f"{chunk_size} to {x.shape[-1]}.",
                     suggestion="Avoid effects that change time dimension (e.g. Delay with "
                     "taps>1) in the realtime chain, or pre-process them with StreamProcessor.",
                 )
+
+            out_ch = self._output_buffer.channels
+            if x.shape[0] != out_ch:
+                x = x.expand(out_ch, -1) if x.shape[0] == 1 and out_ch > 1 else x[:out_ch]
 
             self._output_buffer.write(x)
             chunks_processed += 1
@@ -670,12 +717,21 @@ class RealtimeProcessor:
     def reset_state(self) -> None:
         """Reset internal state: ring buffers and stateful effects.
 
-        Useful after seeking in a file or switching audio sources. Safe
-        to call while running, but typically called between sessions.
+        Useful after seeking in a file or switching audio sources. When
+        running, effect state reset is staged for the DSP worker thread so
+        it never races with in-flight DSP; when stopped, buffers and state
+        are cleared immediately.
 
         """
+        if self._running:
+            self._reset_requested = True
+            return
         self._input_buffer.clear()
         self._output_buffer.clear()
+        for stage in self._plan:
+            reset_state = getattr(stage, "reset_state", None)
+            if callable(reset_state):
+                reset_state()
         for effect in self._effects:
             reset_state = getattr(effect, "reset_state", None)
             if callable(reset_state):

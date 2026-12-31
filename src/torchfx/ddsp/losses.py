@@ -25,11 +25,13 @@ def multires_stft_loss(x: Tensor, y: Tensor, sizes: tuple[int, ...] = (512, 1024
         Scalar loss.
 
     """
+    x_2d = x.reshape(-1, x.shape[-1]) if x.ndim > 2 else x
+    y_2d = y.reshape(-1, y.shape[-1]) if y.ndim > 2 else y
     loss = x.new_zeros(())
     for n_fft in sizes:
         win = torch.hann_window(n_fft, device=x.device, dtype=x.dtype)
-        x_mag = torch.stft(x, n_fft, n_fft // 4, window=win, return_complex=True).abs()
-        y_mag = torch.stft(y, n_fft, n_fft // 4, window=win, return_complex=True).abs()
+        x_mag = torch.stft(x_2d, n_fft, n_fft // 4, window=win, return_complex=True).abs()
+        y_mag = torch.stft(y_2d, n_fft, n_fft // 4, window=win, return_complex=True).abs()
         loss = loss + torch.norm(x_mag - y_mag) / (torch.norm(y_mag) + 1e-8)
         loss = loss + torch.nn.functional.l1_loss(torch.log(x_mag + 1e-5), torch.log(y_mag + 1e-5))
     return loss

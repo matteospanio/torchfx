@@ -52,7 +52,7 @@ def play_cmd(
 
     # Apply optional effects
     if effect:
-        from cli.parsing import parse_effect_list
+        from torchfx.cli.parsing import parse_effect_list
 
         for fx in parse_effect_list(effect):
             wave = wave | fx

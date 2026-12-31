@@ -18,7 +18,7 @@ import soundfile as sf
 import torch
 from torch import Tensor
 
-from torchfx.effect import Delay, FX, Gain
+from torchfx.effect import FX, Delay, Gain
 from torchfx.filter.iir import LoButterworth
 from torchfx.realtime.backend import (
     AudioBackend,
@@ -1009,6 +1009,25 @@ class TestImports:
             TensorRingBuffer,
         )
 
+        assert all(
+            x is not None
+            for x in (
+                AudioBackend,
+                AudioCallback,
+                BackendNotAvailableError,
+                BufferOverrunError,
+                BufferUnderrunError,
+                RealtimeError,
+                RealtimeProcessor,
+                StreamConfig,
+                StreamDirection,
+                StreamError,
+                StreamProcessor,
+                StreamState,
+                TensorRingBuffer,
+            )
+        )
+
     def test_import_via_torchfx(self) -> None:
         import torchfx
 
@@ -1025,7 +1044,7 @@ class TestImports:
 
     def test_invalid_attribute(self) -> None:
         with pytest.raises((AttributeError, ImportError)):
-            from torchfx.realtime import NonExistentClass  # type: ignore[attr-defined]
+            from torchfx.realtime import NonExistentClass  # noqa: F401  # type: ignore[attr-defined]
 
 
 class TestIIRFilterFixes:
@@ -1079,13 +1098,11 @@ class TestIIRFilterFixes:
 
         # Process a chunk to populate state
         lpf(signal)
-        assert lpf._state_x is not None
-        assert lpf._state_y is not None
+        assert lpf._state is not None
 
         # Reset and verify state is cleared
         lpf.reset_state()
-        assert lpf._state_x is None
-        assert lpf._state_y is None
+        assert lpf._state is None
 
     def test_filter_state_differs_without_reset(self) -> None:
         """Processing after reset should differ from continued processing."""

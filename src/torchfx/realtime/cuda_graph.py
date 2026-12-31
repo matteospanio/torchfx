@@ -71,46 +71,62 @@ class CudaGraphRunner:
 
         self.module = module
         self._static_in = example.clone()
+        self._closed = False
 
-        # Warm up on a side stream so the coefficient cache, state buffers, and
-        # scratch are allocated before the capture stream records anything.
-        side = torch.cuda.Stream()  # type: ignore[no-untyped-call]
-        side.wait_stream(torch.cuda.current_stream())
-        with torch.cuda.stream(side):
-            warm_out = self.module(self._static_in)
-            for _ in range(warmup - 1):
+        # Warm up on a side stream on the example's device so coefficient caches,
+        # state buffers, and scratch are allocated before capture records anything.
+        with torch.cuda.device(example.device), torch.no_grad():
+            side = torch.cuda.Stream(device=example.device)  # type: ignore[no-untyped-call]
+            side.wait_stream(torch.cuda.current_stream(example.device))
+            with torch.cuda.stream(side):
                 warm_out = self.module(self._static_in)
-        torch.cuda.current_stream().wait_stream(side)
+                for _ in range(warmup - 1):
+                    warm_out = self.module(self._static_in)
+            torch.cuda.current_stream(example.device).wait_stream(side)
 
-        # The module's returned tensor lives in the graph's private memory pool and
-        # is not reliably observable after a replay. Copy it into a persistent buffer
-        # *inside* the captured region, so each replay's result lands in a stable
-        # tensor we own. (The input is read live and state updates in place — only
-        # the output needs this.)
-        self._static_out = torch.empty_like(warm_out)
-        self._graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(self._graph):
-            out = self.module(self._static_in)
-            self._static_out.copy_(out)
+            # Copy output into a persistent buffer *inside* the captured region so
+            # each replay's result lands in a stable tensor we own.
+            self._static_out = torch.empty_like(warm_out)
+            self._graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(self._graph):
+                out = self.module(self._static_in)
+                self._static_out.copy_(out)
+
+    def __enter__(self) -> CudaGraphRunner:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: object,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        """Release the captured CUDA graph resources."""
+        if not self._closed:
+            self._closed = True
+            self._graph.reset()
 
     def reset_state(self) -> None:
-        """Zero the captured streaming state in place to restart a new stream.
+        """Zero all captured streaming state tensors in place to restart a new stream.
 
         Does not call ``module.reset_state()`` — that may drop coefficients or
-        rebind the state buffers the graph was captured against; instead the
-        existing state buffers are zeroed in place.
-
-        Caveat: graph *continuation* is exact, but the very first chunk after a
-        reset can show a small initial transient versus a never-run eager filter,
-        because the capture warmup is baked into the recorded kernels. For exact
-        fresh-stream behaviour, warm up the runner with input representative of the
-        stream's start (e.g. silence). The transient decays within a few samples.
+        rebind the state buffers the graph was captured against; instead every
+        existing state tensor across ``module.modules()`` is zeroed in place.
 
         """
-        for name in ("_state_x", "_state_y"):
-            buf = getattr(self.module, name, None)
-            if isinstance(buf, torch.Tensor):
-                buf.zero_()
+        for mod in self.module.modules():
+            for name in ("_state", "_state_x", "_state_y"):
+                buf = getattr(mod, name, None)
+                if isinstance(buf, torch.Tensor):
+                    buf.zero_()
+            stream_state = getattr(mod, "_stream_state", None)
+            if isinstance(stream_state, dict):
+                for val in stream_state.values():
+                    if isinstance(val, torch.Tensor):
+                        val.zero_()
 
     def run(self, chunk: torch.Tensor) -> torch.Tensor:
         """Process one fixed-shape chunk via graph replay.
@@ -118,10 +134,21 @@ class CudaGraphRunner:
         Returns the module's shared output buffer (clone it before the next call).
 
         """
+        if self._closed:
+            raise RuntimeError("CudaGraphRunner has been closed.")
         if chunk.shape != self._static_in.shape:
             raise ValueError(
                 f"chunk shape {tuple(chunk.shape)} does not match captured shape "
                 f"{tuple(self._static_in.shape)}"
+            )
+        if chunk.dtype != self._static_in.dtype:
+            raise ValueError(
+                f"chunk dtype {chunk.dtype} does not match captured dtype {self._static_in.dtype}"
+            )
+        if chunk.device != self._static_in.device:
+            raise ValueError(
+                f"chunk device {chunk.device} does not match captured device "
+                f"{self._static_in.device}"
             )
         self._static_in.copy_(chunk)
         self._graph.replay()

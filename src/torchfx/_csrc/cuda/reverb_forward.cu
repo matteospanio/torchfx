@@ -1,25 +1,12 @@
 #include <torch/torch.h>
 #include <cuda.h>
 #include <cuda_runtime.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAStream.h>
-#include <algorithm>
-#include <cmath>
+#include <cstdint>
 #include "torchfx/reverb_kernel.h"
 
-// Freeverb-style reverb, one thread per channel (sequential over time, ring buffers in a
-// per-channel scratch block). Templated on scalar_t so float32 runs natively in FP32. See
-// reverb_kernel.h for the math.
-
 namespace torchfx {
-
-struct ReverbDims {
-  int comb_len[kReverbNumCombs];
-  int comb_off[kReverbNumCombs];
-  int ap_len[kReverbNumAllpass];
-  int ap_off[kReverbNumAllpass];
-  int comb_total;
-  int total;
-};
 
 template <typename scalar_t>
 __global__ void reverb_kernel(
@@ -28,8 +15,8 @@ __global__ void reverb_kernel(
     scalar_t* __restrict__ scratch,
     scalar_t* __restrict__ fstore_g,  // [C, kReverbNumCombs] damping state, in/out
     int* __restrict__ idx_g,          // [C, combs+allpasses] ring positions, in/out
-    int C,
-    int T,
+    int64_t C,
+    int64_t T,
     ReverbDims dims,
     scalar_t feedback,
     scalar_t damp,
@@ -37,29 +24,32 @@ __global__ void reverb_kernel(
     scalar_t allpass_fb,
     scalar_t wet,
     scalar_t dry) {
-
-  const int c = blockIdx.x * blockDim.x + threadIdx.x;
+  const int64_t c = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (c >= C) return;
 
-  const scalar_t one = static_cast<scalar_t>(1);
-  const scalar_t* in_c = input + static_cast<int64_t>(c) * T;
-  scalar_t* out_c = output + static_cast<int64_t>(c) * T;
-  scalar_t* buf = scratch + static_cast<int64_t>(c) * dims.total;
+  const scalar_t one_minus_damp = static_cast<scalar_t>(1) - damp;
+  const scalar_t* in_c = input + c * T;
+  scalar_t* out_c = output + c * T;
+  scalar_t* buf = scratch + c * static_cast<int64_t>(dims.total);
 
   scalar_t fstore[kReverbNumCombs];
   int cidx[kReverbNumCombs];
   int aidx[kReverbNumAllpass];
-  scalar_t* fs_c = fstore_g + static_cast<int64_t>(c) * kReverbNumCombs;
-  int* idx_c = idx_g + static_cast<int64_t>(c) * (kReverbNumCombs + kReverbNumAllpass);
+  scalar_t* fs_c = fstore_g + c * kReverbNumCombs;
+  int* idx_c = idx_g + c * (kReverbNumCombs + kReverbNumAllpass);
 #pragma unroll
   for (int i = 0; i < kReverbNumCombs; ++i) {
     fstore[i] = fs_c[i];
-    cidx[i] = idx_c[i];
+    int p = idx_c[i];
+    cidx[i] = (p >= 0 && p < dims.comb_len[i]) ? p : 0;
   }
 #pragma unroll
-  for (int j = 0; j < kReverbNumAllpass; ++j) aidx[j] = idx_c[kReverbNumCombs + j];
+  for (int j = 0; j < kReverbNumAllpass; ++j) {
+    int p = idx_c[kReverbNumCombs + j];
+    aidx[j] = (p >= 0 && p < dims.ap_len[j]) ? p : 0;
+  }
 
-  for (int n = 0; n < T; ++n) {
+  for (int64_t n = 0; n < T; ++n) {
     const scalar_t xn = in_c[n];
     const scalar_t inp = xn * input_gain;
     scalar_t acc = 0;
@@ -68,7 +58,7 @@ __global__ void reverb_kernel(
     for (int i = 0; i < kReverbNumCombs; ++i) {
       scalar_t* cb = buf + dims.comb_off[i];
       const scalar_t bo = cb[cidx[i]];
-      fstore[i] = bo * (one - damp) + fstore[i] * damp;
+      fstore[i] = bo * one_minus_damp + fstore[i] * damp;
       cb[cidx[i]] = inp + fstore[i] * feedback;
       if (++cidx[i] >= dims.comb_len[i]) cidx[i] = 0;
       acc += bo;
@@ -105,44 +95,25 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor> reverb_fo
     const torch::Tensor& scratch_in,
     const torch::Tensor& fstore_in,
     const torch::Tensor& idx_in) {
-
   TORCH_CHECK(x.is_cuda(), "reverb_forward_cuda: input must be on CUDA");
+  TORCH_CHECK(x.dim() == 1 || x.dim() == 2,
+              "reverb_forward_cuda: input must be 1D [T] or 2D [C, T]");
+  TORCH_CHECK(fs > 0, "reverb_forward_cuda: fs must be positive, got ", fs);
+
+  const c10::cuda::CUDAGuard device_guard(x.device());
 
   auto x_cont = x.contiguous();
-  int64_t C, T;
-  if (x_cont.dim() == 1) {
-    C = 1;
-    T = x_cont.size(0);
+  const bool was_1d = (x_cont.dim() == 1);
+  if (was_1d) {
     x_cont = x_cont.unsqueeze(0);
-  } else {
-    C = x_cont.size(0);
-    T = x_cont.size(1);
   }
+  const int64_t C = x_cont.size(0);
+  const int64_t T = x_cont.size(1);
 
-  ReverbDims dims;
-  dims.comb_total = 0;
-  for (int i = 0; i < kReverbNumCombs; ++i) {
-    const int len =
-        std::max<int>(1, static_cast<int>(std::lround(kReverbCombTuning[i] * fs / kReverbTuningFs)));
-    dims.comb_len[i] = len;
-    dims.comb_off[i] = dims.comb_total;
-    dims.comb_total += len;
-  }
-  int ap_total = 0;
-  for (int j = 0; j < kReverbNumAllpass; ++j) {
-    const int len = std::max<int>(
-        1, static_cast<int>(std::lround(kReverbAllpassTuning[j] * fs / kReverbTuningFs)));
-    dims.ap_len[j] = len;
-    dims.ap_off[j] = ap_total;
-    ap_total += len;
-  }
-  dims.total = dims.comb_total + ap_total;
-
+  const ReverbDims dims = compute_reverb_dims(fs);
   auto output = torch::empty_like(x_cont);
   const int n_idx = kReverbNumCombs + kReverbNumAllpass;
 
-  // Delay-line state: fresh zeros when not supplied, otherwise updated in place
-  // for chunk-to-chunk streaming continuity. All three must be passed together.
   torch::Tensor scratch = scratch_in, fstore = fstore_in, idx = idx_in;
   if (!scratch.defined()) {
     scratch = torch::zeros({C, static_cast<int64_t>(dims.total)}, x_cont.options());
@@ -151,38 +122,41 @@ std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor> reverb_fo
   } else {
     TORCH_CHECK(fstore.defined() && idx.defined(),
                 "reverb_forward_cuda: scratch/fstore/idx must be passed together");
-    TORCH_CHECK(scratch.size(0) == C && scratch.size(1) == dims.total &&
-                    scratch.dtype() == x_cont.dtype() && scratch.is_cuda(),
-                "reverb_forward_cuda: scratch must be CUDA [C, ", dims.total,
-                "] with the input dtype");
-    TORCH_CHECK(fstore.size(0) == C && fstore.size(1) == kReverbNumCombs &&
-                    fstore.dtype() == x_cont.dtype() && fstore.is_cuda(),
-                "reverb_forward_cuda: fstore must be CUDA [C, ", kReverbNumCombs, "]");
-    TORCH_CHECK(idx.size(0) == C && idx.size(1) == n_idx && idx.dtype() == torch::kInt32 &&
-                    idx.is_cuda(),
-                "reverb_forward_cuda: idx must be CUDA int32 [C, ", n_idx, "]");
+    TORCH_CHECK(scratch.is_cuda() && scratch.device() == x_cont.device() && scratch.dim() == 2 &&
+                    scratch.size(0) == C && scratch.size(1) == dims.total &&
+                    scratch.dtype() == x_cont.dtype(),
+                "reverb_forward_cuda: scratch must be CUDA [C, ", dims.total, "] on x.device()");
+    TORCH_CHECK(fstore.is_cuda() && fstore.device() == x_cont.device() && fstore.dim() == 2 &&
+                    fstore.size(0) == C && fstore.size(1) == kReverbNumCombs &&
+                    fstore.dtype() == x_cont.dtype(),
+                "reverb_forward_cuda: fstore must be CUDA [C, ", kReverbNumCombs, "] on x.device()");
+    TORCH_CHECK(idx.is_cuda() && idx.device() == x_cont.device() && idx.dim() == 2 &&
+                    idx.size(0) == C && idx.size(1) == n_idx && idx.dtype() == torch::kInt32,
+                "reverb_forward_cuda: idx must be CUDA int32 [C, ", n_idx, "] on x.device()");
     scratch = scratch.contiguous();
     fstore = fstore.contiguous();
     idx = idx.contiguous();
   }
 
+  if (C == 0 || T == 0) {
+    return std::make_tuple(was_1d ? output.squeeze(0) : output, scratch, fstore, idx);
+  }
+
   const int threads = 128;
-  const int blocks = (static_cast<int>(C) + threads - 1) / threads;
+  const int blocks = static_cast<int>((C + threads - 1) / threads);
   const auto stream = c10::cuda::getCurrentCUDAStream();
 
   AT_DISPATCH_FLOATING_TYPES(x_cont.scalar_type(), "reverb_forward_cuda", [&] {
     reverb_kernel<scalar_t><<<blocks, threads, 0, stream>>>(
         x_cont.data_ptr<scalar_t>(), output.data_ptr<scalar_t>(), scratch.data_ptr<scalar_t>(),
         fstore.data_ptr<scalar_t>(), idx.data_ptr<int>(),
-        static_cast<int>(C), static_cast<int>(T), dims, static_cast<scalar_t>(feedback),
+        C, T, dims, static_cast<scalar_t>(feedback),
         static_cast<scalar_t>(damp), static_cast<scalar_t>(input_gain),
         static_cast<scalar_t>(allpass_fb), static_cast<scalar_t>(wet), static_cast<scalar_t>(dry));
   });
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
 
-  if (x.dim() == 1) {
-    return std::make_tuple(output.squeeze(0), scratch, fstore, idx);
-  }
-  return std::make_tuple(output, scratch, fstore, idx);
+  return std::make_tuple(was_1d ? output.squeeze(0) : output, scratch, fstore, idx);
 }
 
 }  // namespace torchfx

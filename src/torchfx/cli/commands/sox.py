@@ -59,9 +59,14 @@ def convert_cmd(
 
     wave = Wave.from_file(src)
 
-    # Resample via linear interpolation
+    # Resample (with anti-aliasing lowpass before downsampling)
     if sample_rate is not None and sample_rate != wave.fs:
-        new_length = int(wave.ys.shape[1] * sample_rate / wave.fs)
+        if sample_rate < wave.fs:
+            from torchfx.filter.iir import LoButterworth
+
+            aa_cutoff = 0.45 * sample_rate
+            wave = wave | LoButterworth(cutoff=aa_cutoff, order=8, fs=wave.fs)
+        new_length = max(1, int(round(wave.ys.shape[1] * sample_rate / wave.fs)))
         wave.ys = torch.nn.functional.interpolate(
             wave.ys.unsqueeze(0), size=new_length, mode="linear", align_corners=False
         ).squeeze(0)
@@ -127,6 +132,8 @@ def trim_cmd(
       torchfx trim input.wav first10s.wav --duration 10
 
     """
+    import soundfile as sf  # type: ignore[import-untyped]
+
     from torchfx.wave import Wave
 
     src = Path(input_file)
@@ -134,28 +141,27 @@ def trim_cmd(
         typer.echo(f"Error: file not found: {src}", err=True)
         raise typer.Exit(code=1)
 
-    wave = Wave.from_file(src)
+    info = sf.info(str(src))
+    fs = info.samplerate
+    total_frames = info.frames
 
-    start_sample = int(start * wave.fs)
+    start_sample = max(0, int(start * fs))
     if duration is not None:
-        end_sample = start_sample + int(duration * wave.fs)
+        end_sample = start_sample + int(duration * fs)
     elif end is not None:
-        end_sample = int(end * wave.fs)
+        end_sample = int(end * fs)
     else:
-        end_sample = wave.ys.shape[1]
+        end_sample = total_frames
 
-    # Clamp
-    end_sample = min(end_sample, wave.ys.shape[1])
-    start_sample = max(0, start_sample)
-
+    end_sample = min(end_sample, total_frames)
     if start_sample >= end_sample:
         typer.echo("Error: start must be before end.", err=True)
         raise typer.Exit(code=1)
 
-    wave.ys = wave.ys[:, start_sample:end_sample]
+    wave = Wave.from_file(src, frame_offset=start_sample, num_frames=end_sample - start_sample)
     wave.save(output_file)
 
-    trim_dur = (end_sample - start_sample) / wave.fs
+    trim_dur = (end_sample - start_sample) / fs
     typer.echo(f"✓ Trimmed {trim_dur:.2f}s → {output_file}")
 
 
@@ -183,45 +189,56 @@ def concat_cmd(
       torchfx concat part1.wav part2.wav part3.wav -o full.wav
 
     """
-    import torch
-
-    from torchfx.wave import Wave
+    import soundfile as sf
 
     if len(files) < 2:
         typer.echo("Error: at least 2 files are required for concatenation.", err=True)
         raise typer.Exit(code=1)
 
-    waves: list[Wave] = []
+    paths: list[Path] = []
+    infos = []
     for f in files:
         p = Path(f)
         if not p.exists():
             typer.echo(f"Error: file not found: {p}", err=True)
             raise typer.Exit(code=1)
-        waves.append(Wave.from_file(p))
+        paths.append(p)
+        infos.append(sf.info(str(p)))
 
-    # Validate compatibility
-    fs = waves[0].fs
-    ch = waves[0].channels()
-    for i, w in enumerate(waves[1:], start=1):
-        if w.fs != fs:
+    # Validate compatibility via headers before streaming audio
+    fs = infos[0].samplerate
+    ch = infos[0].channels
+    for i, info in enumerate(infos[1:], start=1):
+        if info.samplerate != fs:
             typer.echo(
-                f"Error: sample rate mismatch — {files[0]} is {fs} Hz, {files[i]} is {w.fs} Hz.",
+                f"Error: sample rate mismatch — {files[0]} is {fs} Hz, "
+                f"{files[i]} is {info.samplerate} Hz.",
                 err=True,
             )
             raise typer.Exit(code=1)
-        if w.channels() != ch:
+        if info.channels != ch:
             typer.echo(
                 f"Error: channel count mismatch — {files[0]} has {ch} ch, "
-                f"{files[i]} has {w.channels()} ch.",
+                f"{files[i]} has {info.channels} ch.",
                 err=True,
             )
             raise typer.Exit(code=1)
 
-    combined = torch.cat([w.ys for w in waves], dim=1)
-    result = Wave(combined, fs=fs)
-    result.save(output)
+    out_path = Path(output)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    total_frames = 0
+    blocksize = 65536
+    with sf.SoundFile(str(out_path), mode="w", samplerate=fs, channels=ch) as out_file:
+        for p in paths:
+            with sf.SoundFile(str(p), mode="r") as in_file:
+                while True:
+                    block = in_file.read(blocksize, dtype="float32", always_2d=True)
+                    if block.shape[0] == 0:
+                        break
+                    out_file.write(block)
+                    total_frames += block.shape[0]
 
-    total_dur = result.duration("sec")
+    total_dur = total_frames / fs
     typer.echo(f"✓ Concatenated {len(files)} files ({total_dur:.2f}s) → {output}")
 
 
@@ -246,24 +263,48 @@ def stats_cmd(
     """
     import math
 
+    import numpy as np
+    import soundfile as sf
     from rich.console import Console
     from rich.table import Table
-
-    from torchfx.wave import Wave
 
     src = Path(file)
     if not src.exists():
         typer.echo(f"Error: file not found: {src}", err=True)
         raise typer.Exit(code=1)
 
-    wave = Wave.from_file(src)
-    data = wave.ys.float()
+    with sf.SoundFile(str(src), mode="r") as in_file:
+        n_ch = in_file.channels
+        ch_peak = np.zeros(n_ch, dtype=np.float64)
+        ch_sum_sq = np.zeros(n_ch, dtype=np.float64)
+        ch_sum = np.zeros(n_ch, dtype=np.float64)
+        min_val = float("inf")
+        max_val = float("-inf")
+        total_frames = 0
 
-    peak = data.abs().max().item()
-    rms = data.pow(2).mean().sqrt().item()
-    dc_offset = data.mean().item()
-    min_val = data.min().item()
-    max_val = data.max().item()
+        for block in in_file.blocks(blocksize=65536, dtype="float32", always_2d=True):
+            if block.shape[0] == 0:
+                continue
+            b64 = block.astype(np.float64, copy=False)
+            ch_peak = np.maximum(ch_peak, np.max(np.abs(b64), axis=0))
+            ch_sum_sq += np.sum(b64 * b64, axis=0)
+            ch_sum += np.sum(b64, axis=0)
+            min_val = min(min_val, float(np.min(b64)))
+            max_val = max(max_val, float(np.max(b64)))
+            total_frames += block.shape[0]
+
+    if total_frames == 0:
+        min_val = 0.0
+        max_val = 0.0
+        peak = 0.0
+        rms = 0.0
+        dc_offset = 0.0
+        ch_rms_arr = np.zeros(n_ch, dtype=np.float64)
+    else:
+        peak = float(np.max(ch_peak))
+        rms = math.sqrt(float(np.sum(ch_sum_sq)) / (total_frames * n_ch))
+        dc_offset = float(np.sum(ch_sum)) / (total_frames * n_ch)
+        ch_rms_arr = np.sqrt(ch_sum_sq / total_frames)
 
     peak_db = 20 * math.log10(peak) if peak > 0 else float("-inf")
     rms_db = 20 * math.log10(rms) if rms > 0 else float("-inf")
@@ -279,15 +320,14 @@ def stats_cmd(
     table.add_column("Metric", style="cyan")
     table.add_column("Value", style="white")
 
-    for ch in range(wave.channels()):
-        ch_data = data[ch]
-        ch_peak = ch_data.abs().max().item()
-        ch_rms = ch_data.pow(2).mean().sqrt().item()
-        ch_peak_db = 20 * math.log10(ch_peak) if ch_peak > 0 else float("-inf")
-        ch_rms_db = 20 * math.log10(ch_rms) if ch_rms > 0 else float("-inf")
+    for ch in range(n_ch):
+        cp = float(ch_peak[ch])
+        cr = float(ch_rms_arr[ch])
+        ch_peak_db = 20 * math.log10(cp) if cp > 0 else float("-inf")
+        ch_rms_db = 20 * math.log10(cr) if cr > 0 else float("-inf")
         table.add_row(f"Channel {ch}", "")
-        table.add_row("  Peak", f"{ch_peak_db:+.2f} dBFS  ({ch_peak:.6f})")
-        table.add_row("  RMS", f"{ch_rms_db:+.2f} dBFS  ({ch_rms:.6f})")
+        table.add_row("  Peak", f"{ch_peak_db:+.2f} dBFS  ({cp:.6f})")
+        table.add_row("  RMS", f"{ch_rms_db:+.2f} dBFS  ({cr:.6f})")
 
     table.add_section()
     table.add_row("Overall Peak", f"{peak_db:+.2f} dBFS  ({peak:.6f})")

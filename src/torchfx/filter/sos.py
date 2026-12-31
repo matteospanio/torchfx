@@ -48,22 +48,30 @@ class SOSFilter(FX):
 
     def __init__(self, sos: Tensor, fs: int | None = None) -> None:
         super().__init__()
+        if sos.ndim != 2 or sos.shape[1] != 6 or sos.shape[0] < 1:
+            raise ValueError(f"sos must have shape [K, 6] with K >= 1, got {tuple(sos.shape)}.")
+        if fs is not None and fs <= 0:
+            raise ValueError(f"Sample rate (fs) must be positive, got {fs}.")
+        sos_f64 = sos.detach().to(dtype=torch.float64).cpu().clone()
+        a0 = sos_f64[:, 3:4]
+        if bool((a0 == 0).any()):
+            raise ValueError("SOS denominator leading coefficient a0 must be non-zero.")
+        if bool((a0 != 1.0).any()):
+            sos_f64 = sos_f64 / a0
+            sos_f64[:, 3] = 1.0
         self.fs = fs
-        self._sos = sos.detach().to(dtype=torch.float64).cpu()
+        self._sos = sos_f64
         self._sos_device_cache: Tensor | None = None
-        self._state_x: Tensor | None = None
-        self._state_y: Tensor | None = None
+        self._state: Tensor | None = None
 
     @torch.no_grad()
     def forward(self, x: Tensor) -> Tensor:
-        """Apply the SOS cascade, carrying DF1 state across chunked calls."""
-        result, self._sos_device_cache, self._state_x, self._state_y = _sos_cascade_forward(
-            x, self._sos, self._sos_device_cache, self._state_x, self._state_y
+        """Apply the SOS cascade, carrying DF2T state across chunked calls."""
+        result, self._sos_device_cache, self._state = _sos_cascade_forward(
+            x, self._sos, self._sos_device_cache, self._state
         )
         return result
 
     def reset_state(self) -> None:
-        """Clear accumulated DF1 state and the device coefficient cache."""
-        self._state_x = None
-        self._state_y = None
-        self._sos_device_cache = None
+        """Clear accumulated DF2T state."""
+        self._state = None

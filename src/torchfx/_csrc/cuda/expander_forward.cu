@@ -1,18 +1,18 @@
 #include <torch/torch.h>
 #include <cuda.h>
 #include <cuda_runtime.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAStream.h>
+#include <cmath>
+#include <cstdint>
 #include "torchfx/expander_kernel.h"
 
-// Downward expander / noise gate with a decoupled peak detector. One thread per
-// channel, each walking its own time series sequentially (the ballistics are a
-// nonlinear recurrence — same topology as the sequential biquad / compressor).
-// Templated on scalar_t so a float32 input runs natively in FP32. See
-// expander_kernel.h for the math.
+// Downward expander / noise gate with decoupled peak/RMS detector, templated
+// on `bool IsRMS` with log2/exp2 and linear-domain above-knee bypass.
 
 namespace torchfx {
 
-template <typename scalar_t>
+template <typename scalar_t, bool IsRMS>
 __global__ void expander_kernel(
     const scalar_t* __restrict__ input,
     scalar_t* __restrict__ output,
@@ -20,58 +20,66 @@ __global__ void expander_kernel(
     scalar_t threshold_db,
     scalar_t slope,
     scalar_t knee_db,
+    scalar_t half_knee,
+    scalar_t inv_two_knee,
+    scalar_t thr_knee_hi_lin,      // 10^((threshold_db + half_knee) / 20)
     scalar_t floor_db,
     scalar_t attack_coeff,
+    scalar_t one_minus_attack,
     scalar_t release_coeff,
     scalar_t rms_coeff,
-    int detector,
-    int C,
-    int T) {
-
-  const int channel = blockIdx.x * blockDim.x + threadIdx.x;
+    scalar_t one_minus_rms,
+    int64_t C,
+    int64_t T) {
+  const int64_t channel = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
   if (channel >= C) return;
 
-  const scalar_t* in_c = input + static_cast<int64_t>(channel) * T;
-  scalar_t* out_c = output + static_cast<int64_t>(channel) * T;
+  const scalar_t* in_c = input + channel * T;
+  scalar_t* out_c = output + channel * T;
 
-  const scalar_t eps = static_cast<scalar_t>(1e-12);
-  const scalar_t one = static_cast<scalar_t>(1);
-  const scalar_t two = static_cast<scalar_t>(2);
-  const scalar_t twenty = static_cast<scalar_t>(20);
+  constexpr scalar_t eps = static_cast<scalar_t>(1e-12);
+  constexpr scalar_t k20Log10_2 = static_cast<scalar_t>(6.02059991327962390427);
+  constexpr scalar_t kLog2_10_Div20 = static_cast<scalar_t>(0.16609640474436811739);
 
   scalar_t y1 = state[channel * 3 + 0];
   scalar_t yL = state[channel * 3 + 1];
   scalar_t ms = state[channel * 3 + 2];
-  for (int n = 0; n < T; ++n) {
+
+  for (int64_t n = 0; n < T; ++n) {
     const scalar_t xn = in_c[n];
 
     scalar_t rect;
-    if (detector == 1) {  // RMS
-      ms = rms_coeff * ms + (one - rms_coeff) * xn * xn;
-      rect = sqrt(ms);
-    } else {  // peak
+    if constexpr (IsRMS) {
+      ms = rms_coeff * ms + one_minus_rms * xn * xn;
+      rect = sqrt(fmax(ms, scalar_t(0)));
+    } else {
       rect = fabs(xn);
     }
 
-    y1 = fmax(rect, release_coeff * y1);                 // release max-hold
-    yL = attack_coeff * yL + (one - attack_coeff) * y1;  // attack one-pole
+    y1 = fmax(rect, release_coeff * y1);
+    yL = attack_coeff * yL + one_minus_attack * y1;
 
-    const scalar_t L = twenty * log10(fmax(yL, eps));
+    // Linear-domain fast bypass: above knee, gain is unity (0 dB).
+    if (yL >= thr_knee_hi_lin) {
+      out_c[n] = xn;
+      continue;
+    }
+
+    const scalar_t L = k20Log10_2 * log2(fmax(yL, eps));
     const scalar_t over = L - threshold_db;
     scalar_t gdb;
-    if (knee_db > scalar_t(0) && two * fabs(over) <= knee_db) {
-      const scalar_t t = over - knee_db / two;
-      gdb = -slope * t * t / (two * knee_db);
-    } else if (over < scalar_t(0)) {
-      gdb = slope * over;
+    if (knee_db > scalar_t(0) && over >= -half_knee) {
+      const scalar_t t = over - half_knee;
+      gdb = -slope * t * t * inv_two_knee;
     } else {
-      gdb = scalar_t(0);
+      gdb = slope * over;
     }
     gdb = fmax(gdb, floor_db);
 
-    const scalar_t g = pow(static_cast<scalar_t>(10), gdb / twenty);
+    const scalar_t g = exp2(gdb * kLog2_10_Div20);
     out_c[n] = g * xn;
   }
+
   state[channel * 3 + 0] = y1;
   state[channel * 3 + 1] = yL;
   state[channel * 3 + 2] = ms;
@@ -88,51 +96,67 @@ std::tuple<torch::Tensor, torch::Tensor> expander_forward_cuda(
     double rms_coeff,
     int detector,
     const torch::Tensor& state) {
-
   TORCH_CHECK(x.is_cuda(), "expander_forward_cuda: input must be on CUDA");
+  TORCH_CHECK(x.dim() == 1 || x.dim() == 2,
+              "expander_forward_cuda: input must be 1D [T] or 2D [C, T]");
+
+  const c10::cuda::CUDAGuard device_guard(x.device());
 
   auto x_cont = x.contiguous();
-  int64_t C, T;
-  if (x_cont.dim() == 1) {
-    C = 1;
-    T = x_cont.size(0);
+  const bool was_1d = (x_cont.dim() == 1);
+  if (was_1d) {
     x_cont = x_cont.unsqueeze(0);
-  } else {
-    C = x_cont.size(0);
-    T = x_cont.size(1);
   }
-
+  const int64_t C = x_cont.size(0);
+  const int64_t T = x_cont.size(1);
   auto output = torch::empty_like(x_cont);
 
-  // Detector state (y1, yL, ms) per channel: fresh zeros when not supplied,
-  // otherwise updated in place for chunk-to-chunk streaming continuity.
   torch::Tensor st = state;
   if (!st.defined()) {
     st = torch::zeros({C, 3}, x_cont.options());
   } else {
-    TORCH_CHECK(st.size(0) == C && st.size(1) == 3 && st.dtype() == x_cont.dtype() && st.is_cuda(),
-                "expander_forward_cuda: state must be CUDA [C, 3] with the input dtype");
+    TORCH_CHECK(st.is_cuda() && st.device() == x_cont.device() && st.dim() == 2 &&
+                    st.size(0) == C && st.size(1) == 3 && st.dtype() == x_cont.dtype(),
+                "expander_forward_cuda: state must be CUDA [C, 3] on x.device() with x.dtype()");
     st = st.contiguous();
   }
 
+  if (C == 0 || T == 0) {
+    return std::make_tuple(was_1d ? output.squeeze(0) : output, st);
+  }
+
+  const double half_knee = 0.5 * knee_db;
+  const double inv_two_knee = (knee_db > 0.0) ? (1.0 / (2.0 * knee_db)) : 0.0;
+  const double thr_knee_hi_lin = std::pow(10.0, (threshold_db + half_knee) / 20.0);
+
   const int threads = 128;
-  const int blocks = (static_cast<int>(C) + threads - 1) / threads;
+  const int blocks = static_cast<int>((C + threads - 1) / threads);
   const auto stream = c10::cuda::getCurrentCUDAStream();
 
   AT_DISPATCH_FLOATING_TYPES(x_cont.scalar_type(), "expander_forward_cuda", [&] {
-    expander_kernel<scalar_t><<<blocks, threads, 0, stream>>>(
-        x_cont.data_ptr<scalar_t>(), output.data_ptr<scalar_t>(), st.data_ptr<scalar_t>(),
-        static_cast<scalar_t>(threshold_db), static_cast<scalar_t>(slope),
-        static_cast<scalar_t>(knee_db), static_cast<scalar_t>(floor_db),
-        static_cast<scalar_t>(attack_coeff), static_cast<scalar_t>(release_coeff),
-        static_cast<scalar_t>(rms_coeff), detector,
-        static_cast<int>(C), static_cast<int>(T));
+    if (detector == 1) {
+      expander_kernel<scalar_t, true><<<blocks, threads, 0, stream>>>(
+          x_cont.data_ptr<scalar_t>(), output.data_ptr<scalar_t>(), st.data_ptr<scalar_t>(),
+          static_cast<scalar_t>(threshold_db), static_cast<scalar_t>(slope),
+          static_cast<scalar_t>(knee_db), static_cast<scalar_t>(half_knee),
+          static_cast<scalar_t>(inv_two_knee), static_cast<scalar_t>(thr_knee_hi_lin),
+          static_cast<scalar_t>(floor_db), static_cast<scalar_t>(attack_coeff),
+          static_cast<scalar_t>(1.0 - attack_coeff), static_cast<scalar_t>(release_coeff),
+          static_cast<scalar_t>(rms_coeff), static_cast<scalar_t>(1.0 - rms_coeff), C, T);
+    } else {
+      expander_kernel<scalar_t, false><<<blocks, threads, 0, stream>>>(
+          x_cont.data_ptr<scalar_t>(), output.data_ptr<scalar_t>(), st.data_ptr<scalar_t>(),
+          static_cast<scalar_t>(threshold_db), static_cast<scalar_t>(slope),
+          static_cast<scalar_t>(knee_db), static_cast<scalar_t>(half_knee),
+          static_cast<scalar_t>(inv_two_knee), static_cast<scalar_t>(thr_knee_hi_lin),
+          static_cast<scalar_t>(floor_db), static_cast<scalar_t>(attack_coeff),
+          static_cast<scalar_t>(1.0 - attack_coeff), static_cast<scalar_t>(release_coeff),
+          static_cast<scalar_t>(rms_coeff), static_cast<scalar_t>(1.0 - rms_coeff), C, T);
+    }
   });
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
 
-  if (x.dim() == 1) {
-    return std::make_tuple(output.squeeze(0), st);
-  }
-  return std::make_tuple(output, st);
+  return std::make_tuple(was_1d ? output.squeeze(0) : output, st);
 }
 
 }  // namespace torchfx

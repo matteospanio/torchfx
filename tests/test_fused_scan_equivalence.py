@@ -37,7 +37,7 @@ def _run(x: torch.Tensor, sos: torch.Tensor, threshold: int, fused: bool):
     prev = os.environ.get("TORCHFX_FUSED_SCAN")
     os.environ["TORCHFX_FUSED_SCAN"] = "1" if fused else "0"
     try:
-        y, _, _ = parallel_iir_forward(x, sos, None, None, sos_cpu=sos.cpu(), threshold=threshold)
+        y, _ = parallel_iir_forward(x, sos, None, sos_cpu=sos.cpu(), threshold=threshold)
     finally:
         if prev is None:
             os.environ.pop("TORCHFX_FUSED_SCAN", None)

@@ -1,36 +1,26 @@
 #include <torch/torch.h>
 #include <cuda.h>
 #include <cuda_runtime.h>
+#include <c10/cuda/CUDAGuard.h>
 #include <c10/cuda/CUDAStream.h>
+#include <cstdint>
 #include "torchfx/parallel_scan.h"
 
-// Parallel prefix scan for biquad IIR filtering.
+// Direct Form II Transposed (DF2T) parallel prefix scan & fused sequential SOS
+// kernels for CUDA.
 //
-// The biquad recurrence y[n] = f[n] - a1*y[n-1] - a2*y[n-2] is reformulated
-// as a 3x3 matrix recurrence:
+// Recurrence:
+//   y[n]  = b0*x[n] + s1[n-1]
+//   s1[n] = c1*x[n] - a1*s1[n-1] + s2[n-1]   (c1 = b1 - a1*b0)
+//   s2[n] = c2*x[n] - a2*s1[n-1]             (c2 = b2 - a2*b0)
 //
-//   s[n] = M[n] * s[n-1]
-//   where s = [y[n], y[n-1], 1]^T
-//   and   M = [-a1, -a2, f[n]; 1, 0, 0; 0, 0, 1]
-//
-// The scan operator is 3x3 matrix multiplication (associative).
-// We use a Blelloch (work-efficient) up-sweep/down-sweep prefix scan.
-//
-// Optimization: Since the bottom row is always [0, 0, 1], we only store
-// and multiply the 2x3 top portion (6 elements per matrix).
-//
-// Kernels are templated on ``scalar_t`` (float or double): the host entry
-// points dispatch on the input tensor's dtype via AT_DISPATCH_FLOATING_TYPES,
-// so a float32 input runs the FP32 path natively instead of being upcast to
-// float64. The scalar coefficients arrive as ``double`` (host constants) and
-// are cast to ``scalar_t`` at launch.
+// Reduced 3x3 matrix form: s[n] = M[n] * s[n-1], s = [s1, s2, 1]^T,
+//   M[n] = [-a1, 1, c1*x[n]; -a2, 0, c2*x[n]; 0, 0, 1].
+// M[n] depends ONLY on x[n] — zero cross-tile input reads, zero forcing kernel,
+// half the state memory of DF1, and exact state carry for every T >= 1.
 
 namespace torchfx {
 
-// A "reduced" 3x3 matrix where row 2 = [0, 0, 1].
-// We store rows 0 and 1 as 6 elements.
-// Layout: m[0]=r0c0, m[1]=r0c1, m[2]=r0c2,
-//         m[3]=r1c0, m[4]=r1c1, m[5]=r1c2
 template <typename scalar_t>
 struct Mat3x3 {
   scalar_t m[6];
@@ -44,274 +34,217 @@ __device__ __forceinline__ Mat3x3<scalar_t> mat_identity() {
   return I;
 }
 
-// Multiply A * B where both have implicit row 2 = [0, 0, 1].
-// Result also has implicit row 2 = [0, 0, 1].
 template <typename scalar_t>
-__device__ __forceinline__ Mat3x3<scalar_t> mat_mul(const Mat3x3<scalar_t>& A, const Mat3x3<scalar_t>& B) {
+__device__ __forceinline__ Mat3x3<scalar_t> mat_mul(
+    const Mat3x3<scalar_t>& A, const Mat3x3<scalar_t>& B) {
   Mat3x3<scalar_t> R;
-  R.m[0] = A.m[0]*B.m[0] + A.m[1]*B.m[3];
-  R.m[1] = A.m[0]*B.m[1] + A.m[1]*B.m[4];
-  R.m[2] = A.m[0]*B.m[2] + A.m[1]*B.m[5] + A.m[2];
+  R.m[0] = A.m[0] * B.m[0] + A.m[1] * B.m[3];
+  R.m[1] = A.m[0] * B.m[1] + A.m[1] * B.m[4];
+  R.m[2] = A.m[0] * B.m[2] + A.m[1] * B.m[5] + A.m[2];
 
-  R.m[3] = A.m[3]*B.m[0] + A.m[4]*B.m[3];
-  R.m[4] = A.m[3]*B.m[1] + A.m[4]*B.m[4];
-  R.m[5] = A.m[3]*B.m[2] + A.m[4]*B.m[5] + A.m[5];
+  R.m[3] = A.m[3] * B.m[0] + A.m[4] * B.m[3];
+  R.m[4] = A.m[3] * B.m[1] + A.m[4] * B.m[4];
+  R.m[5] = A.m[3] * B.m[2] + A.m[4] * B.m[5] + A.m[5];
   return R;
 }
 
-// Extract y[n] = P[0]*state[0] + P[1]*state[1] + P[2]
-// where state = [y[-1], y[-2]] and the implicit 1 contributes P[2].
+// L1-bypassing global load/store with `"memory"` clobber so nvcc cannot hoist
+// payload reads above the decoupled look-back spin loop and cross-SM traffic
+// stays coherent through L2 across section epochs.
+__device__ __forceinline__ float load_cg(const float* p) {
+  float v;
+  asm volatile("ld.global.cg.f32 %0, [%1];" : "=f"(v) : "l"(p) : "memory");
+  return v;
+}
+
+__device__ __forceinline__ double load_cg(const double* p) {
+  double v;
+  asm volatile("ld.global.cg.f64 %0, [%1];" : "=d"(v) : "l"(p) : "memory");
+  return v;
+}
+
+__device__ __forceinline__ void store_cg(float* p, float v) {
+  asm volatile("st.global.cg.f32 [%0], %1;" :: "l"(p), "f"(v) : "memory");
+}
+
+__device__ __forceinline__ void store_cg(double* p, double v) {
+  asm volatile("st.global.cg.f64 [%0], %1;" :: "l"(p), "d"(v) : "memory");
+}
+
 template <typename scalar_t>
-__device__ __forceinline__ scalar_t extract_y(const Mat3x3<scalar_t>& P, scalar_t y_m1, scalar_t y_m2) {
-  return P.m[0]*y_m1 + P.m[1]*y_m2 + P.m[2];
+__device__ __forceinline__ Mat3x3<scalar_t> load_mat_cg(const Mat3x3<scalar_t>* ptr) {
+  Mat3x3<scalar_t> R;
+#pragma unroll
+  for (int i = 0; i < 6; ++i) {
+    R.m[i] = load_cg(&ptr->m[i]);
+  }
+  return R;
+}
+
+template <typename scalar_t>
+__device__ __forceinline__ void store_mat_cg(Mat3x3<scalar_t>* ptr, const Mat3x3<scalar_t>& M) {
+#pragma unroll
+  for (int i = 0; i < 6; ++i) {
+    store_cg(&ptr->m[i], M.m[i]);
+  }
+}
+
+__device__ __forceinline__ int load_status_acquire(const int* p) {
+  int v;
+#if __CUDA_ARCH__ >= 700
+  asm volatile("ld.acquire.gpu.global.s32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+#else
+  asm volatile("ld.global.cg.s32 %0, [%1];" : "=r"(v) : "l"(p) : "memory");
+  __threadfence();
+#endif
+  return v;
+}
+
+__device__ __forceinline__ void store_status_release(int* p, int v) {
+#if __CUDA_ARCH__ >= 700
+  asm volatile("st.release.gpu.global.s32 [%0], %1;" :: "l"(p), "r"(v) : "memory");
+#else
+  __threadfence();
+  atomicExch(p, v);
+#endif
 }
 
 // ============================================================
-// Blelloch work-efficient inclusive prefix scan
+// Blelloch work-efficient EXCLUSIVE prefix scan in shared memory.
+// On exit: sdata[tid] = M[tid-1] * ... * M[0] (exclusive prefix, identity at 0).
+// Returns: block_total = M[BLOCK_SIZE-1] * ... * M[0] (valid on all threads).
 // ============================================================
 
 constexpr int BLOCK_SIZE = 512;
-constexpr int LOG2_BLOCK = 9;  // log2(512)
+constexpr int LOG2_BLOCK = 9;
+constexpr int SEQ_THREADS_PER_BLOCK = 128;
 
-// Blelloch inclusive prefix scan in shared memory.
-// Input: sdata[tid] contains element for this thread.
-// Output: sdata[tid] contains inclusive prefix product M[tid]*...*M[0].
-// original: the element at this thread's position (saved before scan modifies sdata).
-// Returns: the block's total product (valid for all threads after final sync).
 template <typename scalar_t>
-__device__ Mat3x3<scalar_t> blelloch_inclusive_scan(Mat3x3<scalar_t>* sdata, const Mat3x3<scalar_t>& original, int tid) {
-
-  // ---- Up-sweep (reduce) ----
-  for (int d = 0; d < LOG2_BLOCK; d++) {
-    int stride = 2 << d;      // 2, 4, 8, ..., BLOCK_SIZE
-    int half = 1 << d;        // 1, 2, 4, ..., BLOCK_SIZE/2
-    int num_active = BLOCK_SIZE >> (d + 1);
+__device__ Mat3x3<scalar_t> blelloch_exclusive_scan(Mat3x3<scalar_t>* sdata, int tid) {
+  // Up-sweep (reduce)
+  for (int d = 0; d < LOG2_BLOCK; ++d) {
+    const int stride = 2 << d;
+    const int half = 1 << d;
+    const int num_active = BLOCK_SIZE >> (d + 1);
     if (tid < num_active) {
-      int right = (tid + 1) * stride - 1;
-      int left = right - half;
+      const int right = (tid + 1) * stride - 1;
+      const int left = right - half;
       sdata[right] = mat_mul<scalar_t>(sdata[right], sdata[left]);
     }
     __syncthreads();
   }
 
-  // Save block aggregate (total product) before down-sweep clobbers it
-  Mat3x3<scalar_t> block_total = sdata[BLOCK_SIZE - 1];
+  const Mat3x3<scalar_t> block_total = sdata[BLOCK_SIZE - 1];
+  __syncthreads();
 
-  // ---- Set root to identity for exclusive scan ----
   if (tid == 0) {
     sdata[BLOCK_SIZE - 1] = mat_identity<scalar_t>();
   }
   __syncthreads();
 
-  // ---- Down-sweep ----
-  for (int d = LOG2_BLOCK - 1; d >= 0; d--) {
-    int stride = 2 << d;
-    int half = 1 << d;
-    int num_active = BLOCK_SIZE >> (d + 1);
+  // Down-sweep -> exclusive scan
+  for (int d = LOG2_BLOCK - 1; d >= 0; --d) {
+    const int stride = 2 << d;
+    const int half = 1 << d;
+    const int num_active = BLOCK_SIZE >> (d + 1);
     if (tid < num_active) {
-      int right = (tid + 1) * stride - 1;
-      int left = right - half;
-      Mat3x3<scalar_t> temp = sdata[left];
+      const int right = (tid + 1) * stride - 1;
+      const int left = right - half;
+      const Mat3x3<scalar_t> temp = sdata[left];
       sdata[left] = sdata[right];
       sdata[right] = mat_mul<scalar_t>(temp, sdata[right]);
     }
     __syncthreads();
   }
 
-  // ---- Convert exclusive → inclusive ----
-  // exclusive[i] = M[i-1]*...*M[0], inclusive[i] = M[i] * exclusive[i]
-  sdata[tid] = mat_mul<scalar_t>(original, sdata[tid]);
-  __syncthreads();
-
   return block_total;
 }
 
+// ============================================================
+// Fused all-K-sections sequential DF2T kernel (T <= threshold).
+// One thread per channel processes all K sections in a single pass, keeping
+// per-section DF2T state (s1, s2) in registers/local array and updating `state`
+// in place with zero race. Collapses K sections into 1 CUDA launch.
+// ============================================================
+
+constexpr int kSeqRegMaxK = 16;
+
 template <typename scalar_t>
-__global__ void prefix_scan_phase1(
-    const scalar_t* __restrict__ f,        // [C, T] forcing function
-    scalar_t* __restrict__ y,              // [C, T] output
-    Mat3x3<scalar_t>* __restrict__ block_agg,  // [C, num_blocks] per-block aggregate
-    const scalar_t* __restrict__ state,    // [C, 2] initial state {y[-1], y[-2]}
-    scalar_t a1, scalar_t a2,
-    int T, int num_blocks) {
+__global__ void fused_sos_sequential_kernel(
+    const scalar_t* __restrict__ x,       // [C, T]
+    const scalar_t* __restrict__ sos_dev, // [K, 6] = {b0, b1, b2, a0, a1, a2}
+    scalar_t* __restrict__ state,         // [K, C, 2] in/out
+    scalar_t* __restrict__ y,             // [C, T]
+    int64_t K,
+    int64_t C,
+    int64_t T) {
+  const int64_t c = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (c >= C) return;
 
-  const int channel = blockIdx.y;
-  const int block_id = blockIdx.x;
-  const int tid = threadIdx.x;
-  const int global_n = block_id * BLOCK_SIZE + tid;
+  const scalar_t* x_c = x + c * T;
+  scalar_t* y_c = y + c * T;
 
-  __shared__ Mat3x3<scalar_t> sdata[BLOCK_SIZE];
+  if (K <= kSeqRegMaxK) {
+    scalar_t b0[kSeqRegMaxK], b1[kSeqRegMaxK], b2[kSeqRegMaxK], a1[kSeqRegMaxK], a2[kSeqRegMaxK];
+    scalar_t s1[kSeqRegMaxK], s2[kSeqRegMaxK];
+    for (int64_t s = 0; s < K; ++s) {
+      const scalar_t a0s = sos_dev[s * 6 + 3];
+      const scalar_t inv = (a0s == scalar_t(1)) ? scalar_t(1) : (scalar_t(1) / a0s);
+      b0[s] = sos_dev[s * 6 + 0] * inv;
+      b1[s] = sos_dev[s * 6 + 1] * inv;
+      b2[s] = sos_dev[s * 6 + 2] * inv;
+      a1[s] = sos_dev[s * 6 + 4] * inv;
+      a2[s] = sos_dev[s * 6 + 5] * inv;
+      const int64_t st_idx = (s * C + c) * 2;
+      s1[s] = state[st_idx + 0];
+      s2[s] = state[st_idx + 1];
+    }
 
-  // Build per-sample matrix or identity if out of range
-  Mat3x3<scalar_t> my_mat;
-  if (global_n < T) {
-    scalar_t fn = f[channel * T + global_n];
-    my_mat.m[0] = -a1; my_mat.m[1] = -a2; my_mat.m[2] = fn;
-    my_mat.m[3] = scalar_t(1); my_mat.m[4] = scalar_t(0); my_mat.m[5] = scalar_t(0);
+    for (int64_t n = 0; n < T; ++n) {
+      scalar_t v = x_c[n];
+      for (int64_t s = 0; s < K; ++s) {
+        const scalar_t out = b0[s] * v + s1[s];
+        s1[s] = b1[s] * v - a1[s] * out + s2[s];
+        s2[s] = b2[s] * v - a2[s] * out;
+        v = out;
+      }
+      y_c[n] = v;
+    }
+
+    for (int64_t s = 0; s < K; ++s) {
+      const int64_t st_idx = (s * C + c) * 2;
+      state[st_idx + 0] = s1[s];
+      state[st_idx + 1] = s2[s];
+    }
   } else {
-    my_mat = mat_identity<scalar_t>();
-  }
-
-  sdata[tid] = my_mat;
-  __syncthreads();
-
-  Mat3x3<scalar_t> block_total = blelloch_inclusive_scan<scalar_t>(sdata, my_mat, tid);
-
-  // Store block aggregate
-  if (tid == 0) {
-    block_agg[channel * num_blocks + block_id] = block_total;
-  }
-
-  // For the first block, compute y directly using initial state
-  if (block_id == 0 && global_n < T) {
-    scalar_t y_m1 = state[channel * 2 + 0];
-    scalar_t y_m2 = state[channel * 2 + 1];
-    scalar_t yn = extract_y<scalar_t>(sdata[tid], y_m1, y_m2);
-    y[channel * T + global_n] = yn;
-  }
-}
-
-template <typename scalar_t>
-__global__ void prefix_scan_phase2(
-    Mat3x3<scalar_t>* __restrict__ block_agg,  // [C, num_blocks] -- modified in-place
-    int num_blocks) {
-  // Sequential scan over block aggregates (num_blocks is typically small).
-  // Each channel is handled by one thread.
-  const int channel = blockIdx.x * blockDim.x + threadIdx.x;
-  // (caller ensures channel < C)
-
-  for (int i = 1; i < num_blocks; ++i) {
-    int idx = channel * num_blocks + i;
-    int prev = channel * num_blocks + i - 1;
-    block_agg[idx] = mat_mul<scalar_t>(block_agg[idx], block_agg[prev]);
-  }
-}
-
-template <typename scalar_t>
-__global__ void prefix_scan_phase3(
-    const scalar_t* __restrict__ f,
-    scalar_t* __restrict__ y,
-    const Mat3x3<scalar_t>* __restrict__ block_agg,
-    const scalar_t* __restrict__ state,
-    scalar_t a1, scalar_t a2,
-    int T, int num_blocks) {
-
-  // For blocks > 0: recompute intra-block scan and apply inter-block prefix.
-  const int channel = blockIdx.y;
-  const int block_id = blockIdx.x;
-  const int tid = threadIdx.x;
-  const int global_n = block_id * BLOCK_SIZE + tid;
-
-  if (block_id == 0) return;  // Already computed in phase 1
-  if (global_n >= T) return;
-
-  __shared__ Mat3x3<scalar_t> sdata[BLOCK_SIZE];
-
-  // Rebuild per-sample matrix
-  scalar_t fn = f[channel * T + global_n];
-  Mat3x3<scalar_t> my_mat;
-  my_mat.m[0] = -a1; my_mat.m[1] = -a2; my_mat.m[2] = fn;
-  my_mat.m[3] = scalar_t(1); my_mat.m[4] = scalar_t(0); my_mat.m[5] = scalar_t(0);
-
-  sdata[tid] = my_mat;
-  __syncthreads();
-
-  blelloch_inclusive_scan<scalar_t>(sdata, my_mat, tid);
-
-  // Compose with inter-block prefix: P_total = intra_prefix * inter_prefix
-  // inter_prefix for block k = block_agg[k-1] (inclusive prefix of all previous blocks)
-  Mat3x3<scalar_t> inter_prefix = block_agg[channel * num_blocks + block_id - 1];
-  Mat3x3<scalar_t> total_prefix = mat_mul<scalar_t>(sdata[tid], inter_prefix);
-
-  scalar_t y_m1 = state[channel * 2 + 0];
-  scalar_t y_m2 = state[channel * 2 + 1];
-  scalar_t yn = extract_y<scalar_t>(total_prefix, y_m1, y_m2);
-  y[channel * T + global_n] = yn;
-}
-
-// ============================================================
-// Sequential kernel for short signals (T < PARALLEL_SCAN_THRESHOLD)
-// Each thread handles one channel; multiple channels per block for occupancy.
-// ============================================================
-
-constexpr int SEQ_THREADS_PER_BLOCK = 128;
-
-template <typename scalar_t>
-__global__ void sequential_biquad_kernel(
-    const scalar_t* __restrict__ f,
-    scalar_t* __restrict__ y,
-    const scalar_t* __restrict__ state,
-    scalar_t a1, scalar_t a2,
-    int T, int C) {
-
-  const int channel = blockIdx.x * blockDim.x + threadIdx.x;
-  if (channel >= C) return;
-
-  scalar_t y_m1 = state[channel * 2 + 0];
-  scalar_t y_m2 = state[channel * 2 + 1];
-
-  for (int n = 0; n < T; ++n) {
-    scalar_t fn = f[channel * T + n];
-    scalar_t yn = fn - a1 * y_m1 - a2 * y_m2;
-    y[channel * T + n] = yn;
-    y_m2 = y_m1;
-    y_m1 = yn;
+    // Fallback for very deep cascades (K > 16): run section by section in place.
+    for (int64_t s = 0; s < K; ++s) {
+      const scalar_t a0s = sos_dev[s * 6 + 3];
+      const scalar_t inv = (a0s == scalar_t(1)) ? scalar_t(1) : (scalar_t(1) / a0s);
+      const scalar_t b0s = sos_dev[s * 6 + 0] * inv;
+      const scalar_t b1s = sos_dev[s * 6 + 1] * inv;
+      const scalar_t b2s = sos_dev[s * 6 + 2] * inv;
+      const scalar_t a1s = sos_dev[s * 6 + 4] * inv;
+      const scalar_t a2s = sos_dev[s * 6 + 5] * inv;
+      const int64_t st_idx = (s * C + c) * 2;
+      scalar_t s1s = state[st_idx + 0];
+      scalar_t s2s = state[st_idx + 1];
+      const scalar_t* src = (s == 0) ? x_c : y_c;
+      for (int64_t n = 0; n < T; ++n) {
+        const scalar_t v = src[n];
+        const scalar_t out = b0s * v + s1s;
+        s1s = b1s * v - a1s * out + s2s;
+        s2s = b2s * v - a2s * out;
+        y_c[n] = out;
+      }
+      state[st_idx + 0] = s1s;
+      state[st_idx + 1] = s2s;
+    }
   }
 }
 
 // ============================================================
-// Fused sequential kernel: FIR forcing + IIR recurrence in ONE launch.
-// Folds the forcing pass into the sequential biquad recurrence so the small-T
-// branch is a single kernel (was forcing_kernel + sequential_biquad_kernel).
-// Each thread handles one channel; multiple channels per block for occupancy.
-// ============================================================
-template <typename scalar_t>
-__global__ void fused_sequential_kernel(
-    const scalar_t* __restrict__ x,     // [C, T]
-    const scalar_t* __restrict__ sx,    // [C, 2] = {x[-1], x[-2]}
-    const scalar_t* __restrict__ sy,    // [C, 2] = {y[-1], y[-2]}
-    scalar_t b0, scalar_t b1, scalar_t b2,
-    scalar_t a1, scalar_t a2,
-    scalar_t* __restrict__ y,           // [C, T]
-    int T, int C) {
-
-  const int channel = blockIdx.x * blockDim.x + threadIdx.x;
-  if (channel >= C) return;
-
-  scalar_t x_m1 = sx[channel * 2 + 0];
-  scalar_t x_m2 = sx[channel * 2 + 1];
-  scalar_t y_m1 = sy[channel * 2 + 0];
-  scalar_t y_m2 = sy[channel * 2 + 1];
-
-  for (int n = 0; n < T; ++n) {
-    const scalar_t xn = x[channel * T + n];
-    const scalar_t fn = b0 * xn + b1 * x_m1 + b2 * x_m2;  // forcing, inline
-    const scalar_t yn = fn - a1 * y_m1 - a2 * y_m2;       // recurrence
-    y[channel * T + n] = yn;
-    x_m2 = x_m1; x_m1 = xn;
-    y_m2 = y_m1; y_m1 = yn;
-  }
-}
-
-// ============================================================
-// Single-pass scan with decoupled look-back (Epic 4.6).
-//
-// Replaces forcing_kernel + prefix_scan_phase1/2/3 with ONE launch per section:
-// each tile computes its forcing inline, runs the intra-tile Blelloch scan, then
-// gets its inter-tile (exclusive) prefix by decoupled look-back (Merrill-Garland /
-// CUB) over predecessor tiles of the same channel — no phase-2 scan, no phase-3
-// recompute.
-//
-// Forward progress: an atomic per-(section, channel) tile dispenser hands out
-// logical tile ids in execution order, so a block only ever waits on lower tile ids
-// held by already-running blocks (deadlock-free even when num_blocks exceeds the
-// number of resident blocks).
-//
-// Status is epoch-tagged (epoch = section index) so the per-forward status /
-// aggregate / prefix scratch is reused across all sections after a single up-front
-// zeroing of `status` (no per-section reset): status = (epoch << 2) | state, with
-// state in {0 empty, 1 aggregate-ready, 2 prefix-ready}. A stale value from an
-// earlier section carries an older epoch and reads as not-ready.
+// Single-pass DF2T scan with decoupled look-back (L1-coherent via __ldcg).
 // ============================================================
 
 constexpr int ST_EMPTY = 0;
@@ -321,342 +254,327 @@ constexpr int ST_PREFIX = 2;
 __device__ __forceinline__ int st_tag(int epoch, int state) { return (epoch << 2) | state; }
 
 template <typename scalar_t>
-__global__ void fused_scan_kernel(
-    const scalar_t* __restrict__ x,      // [C, T]
-    const scalar_t* __restrict__ sx,     // [C, 2] = {x[-1], x[-2]}
-    const scalar_t* __restrict__ sy,     // [C, 2] = {y[-1], y[-2]}
-    scalar_t b0, scalar_t b1, scalar_t b2,
+__global__ void fused_scan_df2t_kernel(
+    const scalar_t* __restrict__ x,          // [C, T]
+    const scalar_t* __restrict__ state_in,   // [C, 2] = {s1, s2}
+    scalar_t b0, scalar_t c1, scalar_t c2,
     scalar_t a1, scalar_t a2,
-    scalar_t* __restrict__ y,            // [C, T]
-    int* __restrict__ status,            // [C, num_blocks] epoch-tagged
-    Mat3x3<scalar_t>* __restrict__ aggregate,  // [C, num_blocks]
-    Mat3x3<scalar_t>* __restrict__ prefix,     // [C, num_blocks]
-    int* __restrict__ tile_counter,      // [C] dispenser for THIS section
-    int epoch, int T, int num_blocks) {
-
-  const int channel = blockIdx.y;
+    scalar_t* __restrict__ y,                // [C, T]
+    scalar_t* __restrict__ next_state,       // [C, 2] output final state
+    int* status,                             // [C, num_blocks] epoch-tagged
+    Mat3x3<scalar_t>* aggregate,             // [C, num_blocks]
+    Mat3x3<scalar_t>* prefix,                // [C, num_blocks]
+    int* tile_counter,                       // [C] dispenser for this section
+    int epoch,
+    int64_t T,
+    int64_t num_blocks) {
+  const int64_t channel = static_cast<int64_t>(blockIdx.y);
   const int tid = threadIdx.x;
 
-  // Atomic tile dispenser: logical tile id in execution order (forward progress).
   __shared__ int s_tile;
   if (tid == 0) s_tile = atomicAdd(&tile_counter[channel], 1);
   __syncthreads();
-  const int kt = s_tile;
-  if (kt >= num_blocks) return;  // safety; grid has exactly num_blocks blocks/channel
+  const int64_t kt = static_cast<int64_t>(s_tile);
+  if (kt >= num_blocks) return;
 
-  const int tile_start = kt * BLOCK_SIZE;
-  const int n = tile_start + tid;
-  const int base = channel * num_blocks;
+  const int64_t n = kt * BLOCK_SIZE + tid;
+  const int64_t base = channel * num_blocks;
 
   __shared__ Mat3x3<scalar_t> sdata[BLOCK_SIZE];
 
-  // 1. Forcing inline -> per-sample matrix (identity for out-of-range samples).
+  scalar_t xn = scalar_t(0);
   Mat3x3<scalar_t> my_mat;
   if (n < T) {
-    const scalar_t xn = x[channel * T + n];
-    scalar_t xn1, xn2;
-    if (n >= 2) { xn1 = x[channel * T + n - 1]; xn2 = x[channel * T + n - 2]; }
-    else if (n == 1) { xn1 = x[channel * T + 0]; xn2 = sx[channel * 2 + 0]; }
-    else { xn1 = sx[channel * 2 + 0]; xn2 = sx[channel * 2 + 1]; }
-    const scalar_t fn = b0 * xn + b1 * xn1 + b2 * xn2;
-    my_mat.m[0] = -a1; my_mat.m[1] = -a2; my_mat.m[2] = fn;
-    my_mat.m[3] = scalar_t(1); my_mat.m[4] = scalar_t(0); my_mat.m[5] = scalar_t(0);
+    xn = x[channel * T + n];
+    my_mat.m[0] = -a1; my_mat.m[1] = scalar_t(1); my_mat.m[2] = c1 * xn;
+    my_mat.m[3] = -a2; my_mat.m[4] = scalar_t(0); my_mat.m[5] = c2 * xn;
   } else {
     my_mat = mat_identity<scalar_t>();
   }
   sdata[tid] = my_mat;
   __syncthreads();
 
-  // 2. Intra-tile inclusive scan; sdata[tid] = local inclusive prefix, block_total = aggregate.
-  Mat3x3<scalar_t> block_total = blelloch_inclusive_scan<scalar_t>(sdata, my_mat, tid);
+  // Exclusive intra-tile scan: sdata[tid] = M[tid-1]*...*M[0], block_total = aggregate.
+  const Mat3x3<scalar_t> block_total = blelloch_exclusive_scan<scalar_t>(sdata, tid);
 
-  // 3. Thread 0: decoupled look-back -> exclusive (inter-tile) prefix.
+  // Thread 0: decoupled look-back with PTX GPU-scope release-acquire + L2-coherent
+  // payload stores/loads (prevents compiler hoisting and stale L1 lines).
   __shared__ Mat3x3<scalar_t> s_excl;
   if (tid == 0) {
     Mat3x3<scalar_t> excl = mat_identity<scalar_t>();
     if (kt > 0) {
-      aggregate[base + kt] = block_total;
-      __threadfence();
-      atomicExch(&status[base + kt], st_tag(epoch, ST_AGG));
-      for (int j = kt - 1; j >= 0; --j) {
+      store_mat_cg(&aggregate[base + kt], block_total);
+      store_status_release(&status[base + kt], st_tag(epoch, ST_AGG));
+      for (int64_t j = kt - 1; j >= 0; --j) {
         int s;
-        do { s = atomicAdd(&status[base + j], 0); }  // forced fresh read
-        while (!((s >> 2) == epoch && (s & 3) >= ST_AGG));
-        __threadfence();
-        if ((s & 3) == ST_PREFIX) { excl = mat_mul<scalar_t>(excl, prefix[base + j]); break; }
-        excl = mat_mul<scalar_t>(excl, aggregate[base + j]);
+        do {
+          s = load_status_acquire(&status[base + j]);
+        } while (!((s >> 2) == epoch && (s & 3) >= ST_AGG));
+        if ((s & 3) == ST_PREFIX) {
+          excl = mat_mul<scalar_t>(excl, load_mat_cg(&prefix[base + j]));
+          break;
+        }
+        excl = mat_mul<scalar_t>(excl, load_mat_cg(&aggregate[base + j]));
       }
     }
-    prefix[base + kt] = mat_mul<scalar_t>(block_total, excl);
-    __threadfence();
-    atomicExch(&status[base + kt], st_tag(epoch, ST_PREFIX));
+    store_mat_cg(&prefix[base + kt], mat_mul<scalar_t>(block_total, excl));
+    store_status_release(&status[base + kt], st_tag(epoch, ST_PREFIX));
     s_excl = excl;
   }
   __syncthreads();
 
-  // 4. Apply exclusive prefix + initial state -> output.
   if (n < T) {
-    Mat3x3<scalar_t> total = mat_mul<scalar_t>(sdata[tid], s_excl);
-    y[channel * T + n] = extract_y<scalar_t>(total, sy[channel * 2 + 0], sy[channel * 2 + 1]);
-  }
-}
+    const scalar_t s1_init = state_in[channel * 2 + 0];
+    const scalar_t s2_init = state_in[channel * 2 + 1];
+    const Mat3x3<scalar_t> E_total = mat_mul<scalar_t>(sdata[tid], s_excl);
+    const scalar_t s1_prev = E_total.m[0] * s1_init + E_total.m[1] * s2_init + E_total.m[2];
+    y[channel * T + n] = b0 * xn + s1_prev;
 
-// ============================================================
-// Fused state update: write the new DF1 state tails in one launch (one thread per
-// channel), replacing the per-section narrow/select/copy_ ops. Runs AFTER the scan
-// kernel (separate launch) so y_out / xin are complete — no race with the in-place
-// state buffers. Matches the 3-phase path's semantics exactly, including the T==1
-// edge (y[-2] := 0; x history shifts).
-// ============================================================
-template <typename scalar_t>
-__global__ void state_update_kernel(
-    const scalar_t* __restrict__ y,    // [C, T] this section's output
-    const scalar_t* __restrict__ xin,  // [C, T] this section's input
-    scalar_t* __restrict__ sx,         // [C, 2] in/out: {x[-1], x[-2]}
-    scalar_t* __restrict__ sy,         // [C, 2] in/out: {y[-1], y[-2]}
-    int T, int C) {
-  const int c = blockIdx.x * blockDim.x + threadIdx.x;
-  if (c >= C) return;
-  if (T >= 1) {
-    sy[c * 2 + 0] = y[c * T + (T - 1)];
-    sy[c * 2 + 1] = (T >= 2) ? y[c * T + (T - 2)] : scalar_t(0);
-  }
-  if (T >= 2) {
-    sx[c * 2 + 0] = xin[c * T + (T - 1)];
-    sx[c * 2 + 1] = xin[c * T + (T - 2)];
-  } else if (T == 1) {
-    sx[c * 2 + 1] = sx[c * 2 + 0];   // x[-2] <- old x[-1]
-    sx[c * 2 + 0] = xin[c * T + 0];  // x[-1] <- x[0]
-  }
-}
-
-// ============================================================
-// Custom CUDA kernel for 3-tap FIR with state prepend.
-// Fuses the cat + conv1d into a single kernel launch, eliminating
-// ~5 intermediate tensor operations and cuDNN dispatch overhead.
-// ============================================================
-template <typename scalar_t>
-__global__ void forcing_kernel(
-    const scalar_t* __restrict__ x,     // [C, T]
-    const scalar_t* __restrict__ sx,    // [C, 2] = {x[-1], x[-2]}
-    scalar_t b0, scalar_t b1, scalar_t b2,
-    scalar_t* __restrict__ f,           // [C, T]
-    int T, int total_elements) {
-
-  const int idx = blockIdx.x * blockDim.x + threadIdx.x;
-  if (idx >= total_elements) return;
-
-  const int c = idx / T;
-  const int n = idx % T;
-
-  const scalar_t xn = x[c * T + n];
-  scalar_t xn_1, xn_2;
-
-  if (n >= 2) {
-    xn_1 = x[c * T + n - 1];
-    xn_2 = x[c * T + n - 2];
-  } else if (n == 1) {
-    xn_1 = x[c * T + 0];
-    xn_2 = sx[c * 2 + 0];  // x[-1]
-  } else {  // n == 0
-    xn_1 = sx[c * 2 + 0];  // x[-1]
-    xn_2 = sx[c * 2 + 1];  // x[-2]
-  }
-
-  f[c * T + n] = b0 * xn + b1 * xn_1 + b2 * xn_2;
-}
-
-// ============================================================
-// Public API (host)
-// ============================================================
-
-void compute_forcing_into(
-    const torch::Tensor& x,
-    double b0, double b1, double b2,
-    const torch::Tensor& state_x,
-    torch::Tensor& f_out) {
-  // f[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] with state prepend for n=0,1.
-  auto x_cont = x.contiguous();
-  auto sx_cont = state_x.contiguous();
-
-  const int64_t C = x_cont.size(0);
-  const int64_t T = x_cont.size(1);
-  const int total = static_cast<int>(C * T);
-
-  constexpr int THREADS = 256;
-  const int blocks = (total + THREADS - 1) / THREADS;
-
-  // Launch on the current stream (not the default stream) so the kernels are
-  // recorded under torch.cuda.graph capture, which runs on a side stream.
-  const auto stream = c10::cuda::getCurrentCUDAStream();
-
-  AT_DISPATCH_FLOATING_TYPES(x_cont.scalar_type(), "compute_forcing", [&] {
-    forcing_kernel<scalar_t><<<blocks, THREADS, 0, stream>>>(
-        x_cont.data_ptr<scalar_t>(),
-        sx_cont.data_ptr<scalar_t>(),
-        static_cast<scalar_t>(b0), static_cast<scalar_t>(b1), static_cast<scalar_t>(b2),
-        f_out.data_ptr<scalar_t>(),
-        static_cast<int>(T), total);
-  });
-}
-
-torch::Tensor compute_forcing(
-    const torch::Tensor& x,
-    double b0, double b1, double b2,
-    const torch::Tensor& state_x) {
-  auto f = torch::empty({x.size(0), x.size(1)}, x.options());
-  compute_forcing_into(x, b0, b1, b2, state_x, f);
-  return f;
-}
-
-void parallel_biquad_scan_into(
-    const torch::Tensor& f,
-    double a1,
-    double a2,
-    const torch::Tensor& state,
-    int threshold,
-    torch::Tensor& y_out,
-    torch::Tensor& block_agg) {
-
-  // Caller provides matching-dtype tensors; just ensure contiguity.
-  auto f_cont = f.contiguous();
-  auto state_cont = state.contiguous();
-
-  const int64_t C = f_cont.size(0);
-  const int64_t T = f_cont.size(1);
-
-  // Launch on the current stream (not the default stream) so the kernels are
-  // recorded under torch.cuda.graph capture, which runs on a side stream.
-  const auto stream = c10::cuda::getCurrentCUDAStream();
-
-  AT_DISPATCH_FLOATING_TYPES(f_cont.scalar_type(), "parallel_biquad_scan", [&] {
-    const scalar_t* f_ptr = f_cont.data_ptr<scalar_t>();
-    scalar_t* y_ptr = y_out.data_ptr<scalar_t>();
-    const scalar_t* state_ptr = state_cont.data_ptr<scalar_t>();
-    const scalar_t a1s = static_cast<scalar_t>(a1);
-    const scalar_t a2s = static_cast<scalar_t>(a2);
-
-    if (T <= threshold) {
-      // Sequential kernel for short signals — multiple channels per block
-      const int seq_blocks = (C + SEQ_THREADS_PER_BLOCK - 1) / SEQ_THREADS_PER_BLOCK;
-      sequential_biquad_kernel<scalar_t><<<seq_blocks, SEQ_THREADS_PER_BLOCK, 0, stream>>>(
-          f_ptr, y_ptr, state_ptr, a1s, a2s, static_cast<int>(T), static_cast<int>(C));
-    } else {
-      const int num_blocks = (T + BLOCK_SIZE - 1) / BLOCK_SIZE;
-
-      // Caller-provided block aggregates: C * num_blocks reduced 3x3 matrices
-      // (6 scalars each), in the input dtype so the FP32 path stays FP32.
-      Mat3x3<scalar_t>* agg_ptr = reinterpret_cast<Mat3x3<scalar_t>*>(block_agg.data_ptr<scalar_t>());
-
-      // Phase 1: intra-block scan + store aggregates
-      dim3 grid1(num_blocks, C);
-      prefix_scan_phase1<scalar_t><<<grid1, BLOCK_SIZE, 0, stream>>>(
-          f_ptr, y_ptr, agg_ptr, state_ptr, a1s, a2s, static_cast<int>(T), num_blocks);
-
-      // Phase 2: scan over block aggregates (sequential, one thread per channel)
-      const int threads_p2 = std::min(static_cast<int>(C), 256);
-      const int blocks_p2 = (C + threads_p2 - 1) / threads_p2;
-      prefix_scan_phase2<scalar_t><<<blocks_p2, threads_p2, 0, stream>>>(agg_ptr, num_blocks);
-
-      // Phase 3: finalize blocks > 0
-      dim3 grid3(num_blocks, C);
-      prefix_scan_phase3<scalar_t><<<grid3, BLOCK_SIZE, 0, stream>>>(
-          f_ptr, y_ptr, agg_ptr, state_ptr, a1s, a2s, static_cast<int>(T), num_blocks);
+    if (n == T - 1) {
+      const Mat3x3<scalar_t> P_last = mat_mul<scalar_t>(my_mat, E_total);
+      next_state[channel * 2 + 0] = P_last.m[0] * s1_init + P_last.m[1] * s2_init + P_last.m[2];
+      next_state[channel * 2 + 1] = P_last.m[3] * s1_init + P_last.m[4] * s2_init + P_last.m[5];
     }
+  }
+}
+
+// ============================================================
+// Legacy 3-phase Blelloch DF2T oracle (TORCHFX_FUSED_SCAN=0)
+// Fixed: phase2 checks channel < C; phase3 never early-returns before __syncthreads().
+// ============================================================
+
+template <typename scalar_t>
+__global__ void oracle_phase1_df2t(
+    const scalar_t* __restrict__ x,
+    scalar_t* __restrict__ y,
+    Mat3x3<scalar_t>* __restrict__ block_agg,
+    const scalar_t* __restrict__ state_in,
+    scalar_t* __restrict__ next_state,
+    scalar_t b0, scalar_t c1, scalar_t c2,
+    scalar_t a1, scalar_t a2,
+    int64_t T,
+    int64_t num_blocks) {
+  const int64_t channel = static_cast<int64_t>(blockIdx.y);
+  const int64_t block_id = static_cast<int64_t>(blockIdx.x);
+  const int tid = threadIdx.x;
+  const int64_t n = block_id * BLOCK_SIZE + tid;
+
+  __shared__ Mat3x3<scalar_t> sdata[BLOCK_SIZE];
+
+  scalar_t xn = scalar_t(0);
+  Mat3x3<scalar_t> my_mat;
+  if (n < T) {
+    xn = x[channel * T + n];
+    my_mat.m[0] = -a1; my_mat.m[1] = scalar_t(1); my_mat.m[2] = c1 * xn;
+    my_mat.m[3] = -a2; my_mat.m[4] = scalar_t(0); my_mat.m[5] = c2 * xn;
+  } else {
+    my_mat = mat_identity<scalar_t>();
+  }
+  sdata[tid] = my_mat;
+  __syncthreads();
+
+  const Mat3x3<scalar_t> block_total = blelloch_exclusive_scan<scalar_t>(sdata, tid);
+
+  if (tid == 0) {
+    block_agg[channel * num_blocks + block_id] = block_total;
+  }
+
+  if (block_id == 0 && n < T) {
+    const scalar_t s1_init = state_in[channel * 2 + 0];
+    const scalar_t s2_init = state_in[channel * 2 + 1];
+    const Mat3x3<scalar_t>& E = sdata[tid];
+    const scalar_t s1_prev = E.m[0] * s1_init + E.m[1] * s2_init + E.m[2];
+    y[channel * T + n] = b0 * xn + s1_prev;
+    if (n == T - 1) {
+      const Mat3x3<scalar_t> P_last = mat_mul<scalar_t>(my_mat, E);
+      next_state[channel * 2 + 0] = P_last.m[0] * s1_init + P_last.m[1] * s2_init + P_last.m[2];
+      next_state[channel * 2 + 1] = P_last.m[3] * s1_init + P_last.m[4] * s2_init + P_last.m[5];
+    }
+  }
+}
+
+template <typename scalar_t>
+__global__ void oracle_phase2_df2t(
+    Mat3x3<scalar_t>* __restrict__ block_agg,
+    int64_t C,
+    int64_t num_blocks) {
+  const int64_t channel = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (channel >= C) return;
+
+  for (int64_t i = 1; i < num_blocks; ++i) {
+    const int64_t idx = channel * num_blocks + i;
+    const int64_t prev = idx - 1;
+    block_agg[idx] = mat_mul<scalar_t>(block_agg[idx], block_agg[prev]);
+  }
+}
+
+template <typename scalar_t>
+__global__ void oracle_phase3_df2t(
+    const scalar_t* __restrict__ x,
+    scalar_t* __restrict__ y,
+    const Mat3x3<scalar_t>* __restrict__ block_agg,
+    const scalar_t* __restrict__ state_in,
+    scalar_t* __restrict__ next_state,
+    scalar_t b0, scalar_t c1, scalar_t c2,
+    scalar_t a1, scalar_t a2,
+    int64_t T,
+    int64_t num_blocks) {
+  const int64_t channel = static_cast<int64_t>(blockIdx.y);
+  const int64_t block_id = static_cast<int64_t>(blockIdx.x);
+  if (block_id == 0) return;  // Uniform across the whole block
+
+  const int tid = threadIdx.x;
+  const int64_t n = block_id * BLOCK_SIZE + tid;
+
+  __shared__ Mat3x3<scalar_t> sdata[BLOCK_SIZE];
+
+  // All 512 threads participate in __syncthreads() (fixes prior UB when T % 512 != 0).
+  scalar_t xn = scalar_t(0);
+  Mat3x3<scalar_t> my_mat;
+  if (n < T) {
+    xn = x[channel * T + n];
+    my_mat.m[0] = -a1; my_mat.m[1] = scalar_t(1); my_mat.m[2] = c1 * xn;
+    my_mat.m[3] = -a2; my_mat.m[4] = scalar_t(0); my_mat.m[5] = c2 * xn;
+  } else {
+    my_mat = mat_identity<scalar_t>();
+  }
+  sdata[tid] = my_mat;
+  __syncthreads();
+
+  blelloch_exclusive_scan<scalar_t>(sdata, tid);
+
+  if (n < T) {
+    const Mat3x3<scalar_t> inter_prefix = block_agg[channel * num_blocks + block_id - 1];
+    const Mat3x3<scalar_t> E_total = mat_mul<scalar_t>(sdata[tid], inter_prefix);
+    const scalar_t s1_init = state_in[channel * 2 + 0];
+    const scalar_t s2_init = state_in[channel * 2 + 1];
+    const scalar_t s1_prev = E_total.m[0] * s1_init + E_total.m[1] * s2_init + E_total.m[2];
+    y[channel * T + n] = b0 * xn + s1_prev;
+
+    if (n == T - 1) {
+      const Mat3x3<scalar_t> P_last = mat_mul<scalar_t>(my_mat, E_total);
+      next_state[channel * 2 + 0] = P_last.m[0] * s1_init + P_last.m[1] * s2_init + P_last.m[2];
+      next_state[channel * 2 + 1] = P_last.m[3] * s1_init + P_last.m[4] * s2_init + P_last.m[5];
+    }
+  }
+}
+
+// ============================================================
+// Public host launchers
+// ============================================================
+
+void fused_sos_sequential_into(
+    const torch::Tensor& x,
+    const torch::Tensor& sos_dev,
+    torch::Tensor& state,
+    torch::Tensor& y_out) {
+  const c10::cuda::CUDAGuard device_guard(x.device());
+  const int64_t K = sos_dev.size(0);
+  const int64_t C = x.size(0);
+  const int64_t T = x.size(1);
+  if (C == 0 || T == 0 || K == 0) return;
+
+  const int blocks = static_cast<int>((C + SEQ_THREADS_PER_BLOCK - 1) / SEQ_THREADS_PER_BLOCK);
+  const auto stream = c10::cuda::getCurrentCUDAStream();
+
+  AT_DISPATCH_FLOATING_TYPES(x.scalar_type(), "fused_sos_sequential", [&] {
+    fused_sos_sequential_kernel<scalar_t><<<blocks, SEQ_THREADS_PER_BLOCK, 0, stream>>>(
+        x.data_ptr<scalar_t>(),
+        sos_dev.data_ptr<scalar_t>(),
+        state.data_ptr<scalar_t>(),
+        y_out.data_ptr<scalar_t>(),
+        K, C, T);
   });
-  // No state extraction here — the caller reads the new state from ``y_out``.
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
 }
 
-std::tuple<torch::Tensor, torch::Tensor> parallel_biquad_scan(
-    const torch::Tensor& f,
-    double a1,
-    double a2,
-    const torch::Tensor& state,
-    int threshold) {
-  const int64_t C = f.size(0);
-  const int64_t T = f.size(1);
-  auto y = torch::empty({C, T}, f.options());
-  const int num_blocks = (static_cast<int>(T) + BLOCK_SIZE - 1) / BLOCK_SIZE;
-  auto block_agg = torch::empty({C * num_blocks * 6}, f.options());
-  parallel_biquad_scan_into(f, a1, a2, state, threshold, y, block_agg);
-
-  // Extract updated state: [y[T-1], y[T-2]].
-  auto y_last = y.index({torch::indexing::Slice(), -1}).unsqueeze(1);  // [C, 1]
-  auto y_prev = (T >= 2) ?
-      y.index({torch::indexing::Slice(), -2}).unsqueeze(1) :
-      torch::zeros({C, 1}, y.options());
-  auto new_st = torch::cat({y_last, y_prev}, 1);  // [C, 2]
-  return std::make_tuple(y, new_st);
-}
-
-// Fused per-section SOS path: forcing folded into the scan.
-//
-// Replaces the per-section (compute_forcing_into + parallel_biquad_scan_into) pair
-// with a single fused launch:
-//   - T <= threshold : fused_sequential_kernel (forcing inline)       -- 1 launch.
-//   - T  > threshold : single-pass decoupled-look-back scan (inline)  -- 1 launch.
-// Reads state_x (for forcing) and state_y (recurrence init); writes y_out. The
-// caller updates the state tails in place afterwards (unchanged from the 3-phase
-// path). All launches are on the current stream for CUDA-graph safety.
-//
-// status / aggregate / prefix are per-forward scratch reused across all sections
-// (gated by the epoch tag = section index); `tile_counter` is this section's [C]
-// dispenser. `status` and `tile_counter` must be zero before the FIRST section.
-void fused_sos_scan_into(
+void fused_sos_scan_df2t_into(
     const torch::Tensor& x,
     double b0, double b1, double b2,
     double a1, double a2,
-    const torch::Tensor& state_x,
-    const torch::Tensor& state_y,
-    int threshold,
+    const torch::Tensor& state_s,
     torch::Tensor& y_out,
+    torch::Tensor& next_state_s,
     torch::Tensor& status,
     torch::Tensor& aggregate,
     torch::Tensor& prefix,
     torch::Tensor& tile_counter,
     int epoch) {
+  const c10::cuda::CUDAGuard device_guard(x.device());
+  const int64_t C = x.size(0);
+  const int64_t T = x.size(1);
+  if (C == 0 || T == 0) return;
 
-  auto x_c = x.contiguous();
-  auto sx = state_x.contiguous();
-  auto sy = state_y.contiguous();
-  const int64_t C = x_c.size(0);
-  const int64_t T = x_c.size(1);
+  const int64_t num_blocks = (T + BLOCK_SIZE - 1) / BLOCK_SIZE;
+  const double c1 = b1 - a1 * b0;
+  const double c2 = b2 - a2 * b0;
+  dim3 grid(static_cast<unsigned int>(num_blocks), static_cast<unsigned int>(C));
   const auto stream = c10::cuda::getCurrentCUDAStream();
 
-  if (T <= threshold) {
-    const int blocks = (static_cast<int>(C) + SEQ_THREADS_PER_BLOCK - 1) / SEQ_THREADS_PER_BLOCK;
-    AT_DISPATCH_FLOATING_TYPES(x_c.scalar_type(), "fused_sequential", [&] {
-      fused_sequential_kernel<scalar_t><<<blocks, SEQ_THREADS_PER_BLOCK, 0, stream>>>(
-          x_c.data_ptr<scalar_t>(), sx.data_ptr<scalar_t>(), sy.data_ptr<scalar_t>(),
-          static_cast<scalar_t>(b0), static_cast<scalar_t>(b1), static_cast<scalar_t>(b2),
-          static_cast<scalar_t>(a1), static_cast<scalar_t>(a2),
-          y_out.data_ptr<scalar_t>(), static_cast<int>(T), static_cast<int>(C));
-    });
-  } else {
-    const int num_blocks = (static_cast<int>(T) + BLOCK_SIZE - 1) / BLOCK_SIZE;
-    dim3 grid(num_blocks, static_cast<int>(C));
-    AT_DISPATCH_FLOATING_TYPES(x_c.scalar_type(), "fused_scan", [&] {
-      auto agg_ptr = reinterpret_cast<Mat3x3<scalar_t>*>(aggregate.data_ptr<scalar_t>());
-      auto pre_ptr = reinterpret_cast<Mat3x3<scalar_t>*>(prefix.data_ptr<scalar_t>());
-      fused_scan_kernel<scalar_t><<<grid, BLOCK_SIZE, 0, stream>>>(
-          x_c.data_ptr<scalar_t>(), sx.data_ptr<scalar_t>(), sy.data_ptr<scalar_t>(),
-          static_cast<scalar_t>(b0), static_cast<scalar_t>(b1), static_cast<scalar_t>(b2),
-          static_cast<scalar_t>(a1), static_cast<scalar_t>(a2),
-          y_out.data_ptr<scalar_t>(),
-          status.data_ptr<int>(), agg_ptr, pre_ptr, tile_counter.data_ptr<int>(),
-          epoch, static_cast<int>(T), num_blocks);
-    });
-  }
+  AT_DISPATCH_FLOATING_TYPES(x.scalar_type(), "fused_scan_df2t", [&] {
+    auto agg_ptr = reinterpret_cast<Mat3x3<scalar_t>*>(aggregate.data_ptr<scalar_t>());
+    auto pre_ptr = reinterpret_cast<Mat3x3<scalar_t>*>(prefix.data_ptr<scalar_t>());
+    fused_scan_df2t_kernel<scalar_t><<<grid, BLOCK_SIZE, 0, stream>>>(
+        x.data_ptr<scalar_t>(),
+        state_s.data_ptr<scalar_t>(),
+        static_cast<scalar_t>(b0), static_cast<scalar_t>(c1), static_cast<scalar_t>(c2),
+        static_cast<scalar_t>(a1), static_cast<scalar_t>(a2),
+        y_out.data_ptr<scalar_t>(),
+        next_state_s.data_ptr<scalar_t>(),
+        status.data_ptr<int>(),
+        agg_ptr,
+        pre_ptr,
+        tile_counter.data_ptr<int>(),
+        epoch, T, num_blocks);
+  });
+  C10_CUDA_KERNEL_LAUNCH_CHECK();
+}
 
-  // Fused state update (one launch, both branches): the caller skips its copy_ block.
-  // sx/sy share storage with the caller's persistent [K,C,2] state views, so this
-  // updates them in place after the scan has read the old state.
-  const int su_blocks = (static_cast<int>(C) + SEQ_THREADS_PER_BLOCK - 1) / SEQ_THREADS_PER_BLOCK;
-  AT_DISPATCH_FLOATING_TYPES(x_c.scalar_type(), "fused_state_update", [&] {
-    state_update_kernel<scalar_t><<<su_blocks, SEQ_THREADS_PER_BLOCK, 0, stream>>>(
-        y_out.data_ptr<scalar_t>(), x_c.data_ptr<scalar_t>(),
-        sx.data_ptr<scalar_t>(), sy.data_ptr<scalar_t>(),
-        static_cast<int>(T), static_cast<int>(C));
+void oracle_sos_scan_df2t_into(
+    const torch::Tensor& x,
+    double b0, double b1, double b2,
+    double a1, double a2,
+    const torch::Tensor& state_s,
+    torch::Tensor& y_out,
+    torch::Tensor& next_state_s,
+    torch::Tensor& block_agg) {
+  const c10::cuda::CUDAGuard device_guard(x.device());
+  const int64_t C = x.size(0);
+  const int64_t T = x.size(1);
+  if (C == 0 || T == 0) return;
+
+  const int64_t num_blocks = (T + BLOCK_SIZE - 1) / BLOCK_SIZE;
+  const double c1 = b1 - a1 * b0;
+  const double c2 = b2 - a2 * b0;
+  const auto stream = c10::cuda::getCurrentCUDAStream();
+
+  AT_DISPATCH_FLOATING_TYPES(x.scalar_type(), "oracle_scan_df2t", [&] {
+    auto agg_ptr = reinterpret_cast<Mat3x3<scalar_t>*>(block_agg.data_ptr<scalar_t>());
+    const scalar_t b0s = static_cast<scalar_t>(b0);
+    const scalar_t c1s = static_cast<scalar_t>(c1);
+    const scalar_t c2s = static_cast<scalar_t>(c2);
+    const scalar_t a1s = static_cast<scalar_t>(a1);
+    const scalar_t a2s = static_cast<scalar_t>(a2);
+
+    dim3 grid(static_cast<unsigned int>(num_blocks), static_cast<unsigned int>(C));
+    oracle_phase1_df2t<scalar_t><<<grid, BLOCK_SIZE, 0, stream>>>(
+        x.data_ptr<scalar_t>(), y_out.data_ptr<scalar_t>(), agg_ptr,
+        state_s.data_ptr<scalar_t>(), next_state_s.data_ptr<scalar_t>(),
+        b0s, c1s, c2s, a1s, a2s, T, num_blocks);
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+
+    if (num_blocks > 1) {
+      const int threads_p2 = static_cast<int>(std::min<int64_t>(C, 256));
+      const int blocks_p2 = static_cast<int>((C + threads_p2 - 1) / threads_p2);
+      oracle_phase2_df2t<scalar_t><<<blocks_p2, threads_p2, 0, stream>>>(agg_ptr, C, num_blocks);
+      C10_CUDA_KERNEL_LAUNCH_CHECK();
+
+      oracle_phase3_df2t<scalar_t><<<grid, BLOCK_SIZE, 0, stream>>>(
+          x.data_ptr<scalar_t>(), y_out.data_ptr<scalar_t>(), agg_ptr,
+          state_s.data_ptr<scalar_t>(), next_state_s.data_ptr<scalar_t>(),
+          b0s, c1s, c2s, a1s, a2s, T, num_blocks);
+      C10_CUDA_KERNEL_LAUNCH_CHECK();
+    }
   });
 }
 

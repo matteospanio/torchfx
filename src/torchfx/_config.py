@@ -19,12 +19,18 @@ def _configure_one(f: nn.Module, fs: int) -> None:
     # Imported lazily to avoid an import cycle (effect/filter import this module).
     from torchfx.effect import FX
     from torchfx.filter.__base import AbstractFilter
+    from torchfx.filter.sos import SOSFilter
 
     if not isinstance(f, FX):
         return
 
     fs_changed = False
     current_fs = getattr(f, "fs", None)
+    if isinstance(f, SOSFilter) and current_fs is not None and current_fs != fs:
+        raise ValueError(
+            f"SOSFilter was constructed for fs={current_fs} Hz and cannot be "
+            f"retargeted to fs={fs} Hz without redesigning its coefficients."
+        )
     if current_fs != fs:
         tp.cast(tp.Any, f).fs = fs
         fs_changed = True
@@ -42,6 +48,7 @@ def _configure_one(f: nn.Module, fs: int) -> None:
         # on the direct-call path).
         f._coeff_fs = getattr(f, "fs", None)
         f._coeff_fingerprint = f._design_fingerprint()
+        f._params_dirty = False
 
 
 def apply_fs(module: nn.Module, fs: int) -> None:

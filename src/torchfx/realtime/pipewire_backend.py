@@ -66,6 +66,30 @@ class PipeWireBackend(SoundDeviceBackend):
                     return idx, api
         return None
 
+    def get_devices(self) -> list[dict[str, Any]]:
+        """List audio devices exposed by the PipeWire/Pulse PortAudio host."""
+        host = self._resolve_host()
+        if host is None:
+            return []
+        host_idx, _ = host
+        devices = self._sd.query_devices()
+        if isinstance(devices, dict):
+            devices = [devices]
+        result: list[dict[str, Any]] = []
+        for i, dev in enumerate(devices):
+            if dev.get("hostapi") != host_idx:
+                continue
+            result.append(
+                {
+                    "name": dev["name"],
+                    "index": i,
+                    "max_input_channels": dev["max_input_channels"],
+                    "max_output_channels": dev["max_output_channels"],
+                    "default_sample_rate": dev["default_samplerate"],
+                }
+            )
+        return result
+
     def get_default_device(self, direction: StreamDirection) -> int | str:
         """Return the PipeWire host's default device for ``direction``."""
         host = self._resolve_host()
@@ -86,8 +110,10 @@ class PipeWireBackend(SoundDeviceBackend):
         return int(dev)
 
     def open_stream(self, config: StreamConfig, callback: AudioCallback | None = None) -> None:
-        """Open a stream on the PipeWire host, filling in its default devices."""
-        if config.device_in is None and config.device_out is None:
+        """Open a stream on the PipeWire host, filling in any unspecified default devices."""
+        need_in = config.channels_in > 0 and config.device_in is None
+        need_out = config.channels_out > 0 and config.device_out is None
+        if need_in or need_out:
             host = self._resolve_host()
             if host is None:
                 raise StreamError(
@@ -99,15 +125,9 @@ class PipeWireBackend(SoundDeviceBackend):
             dout = api.get("default_output_device", -1)
             config = replace(
                 config,
-                device_in=(
-                    din
-                    if config.channels_in > 0 and din is not None and din >= 0
-                    else config.device_in
-                ),
+                device_in=(din if need_in and din is not None and din >= 0 else config.device_in),
                 device_out=(
-                    dout
-                    if config.channels_out > 0 and dout is not None and dout >= 0
-                    else config.device_out
+                    dout if need_out and dout is not None and dout >= 0 else config.device_out
                 ),
             )
         super().open_stream(config, callback)

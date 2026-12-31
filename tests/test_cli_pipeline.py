@@ -8,9 +8,9 @@ import soundfile as sf
 import torch
 from typer.testing import CliRunner
 
-from cli.app import app
-from cli.commands.compile import load_compiled, save_compiled
-from cli.parsing import parse_pipeline, parse_pipeline_specs
+from torchfx.cli.app import app
+from torchfx.cli.commands.compile import load_compiled, save_compiled
+from torchfx.cli.parsing import parse_pipeline, parse_pipeline_specs
 from torchfx.filter import SOSFilter
 
 runner = CliRunner()

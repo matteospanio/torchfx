@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 import typer
 
-from cli.parsing import (
+from torchfx.cli.parsing import (
     list_effects,
     load_config_defaults,
     load_effects_from_config,
@@ -44,7 +44,7 @@ def _resolve_effects(
     if compiled_path:
         from typing import cast
 
-        from cli.commands.compile import load_compiled
+        from torchfx.cli.commands.compile import load_compiled
 
         try:
             effects.extend(cast("list[FX]", list(load_compiled(compiled_path).children())))
@@ -118,7 +118,11 @@ def _process_pipe(
         import numpy as np
 
         raw = np.frombuffer(stdin_bytes, dtype=np.float32)
-        waveform = torch.from_numpy(raw).reshape(channels, -1)
+        if channels > 1:
+            usable = (raw.size // channels) * channels
+            waveform = torch.from_numpy(raw[:usable].reshape(-1, channels).T.copy())
+        else:
+            waveform = torch.from_numpy(raw.copy()).reshape(1, -1)
         sr = rate
 
     if device != "cpu":
@@ -217,7 +221,7 @@ def process_cmd(
       torchfx process in.wav out.wav --config chain.toml
 
     """
-    from cli.app import get_state
+    from torchfx.cli.app import get_state
 
     state = get_state()
     device = str(state.get("device", "cpu"))

@@ -31,8 +31,6 @@ Examples
 
 from __future__ import annotations
 
-import math
-
 import torch
 from torch import Tensor
 
@@ -90,8 +88,8 @@ class TensorRingBuffer:
         if channels <= 0:
             raise ValueError(f"Channels must be positive, got {channels}")
 
-        # Round up to next power of 2
-        self._capacity = 1 << math.ceil(math.log2(capacity)) if capacity > 0 else 1
+        # Round up to next power of 2 using exact integer bit-length
+        self._capacity = 1 << (capacity - 1).bit_length()
         self._channels = channels
         self._mask = self._capacity - 1
         self.buffer = torch.zeros(channels, self._capacity, dtype=dtype, device=device)
@@ -145,6 +143,8 @@ class TensorRingBuffer:
         """
         if data.ndim == 1:
             data = data.unsqueeze(0)
+        elif data.ndim != 2:
+            raise ValueError(f"Expected 1D or 2D tensor, got {data.ndim}D tensor")
 
         if data.shape[0] != self._channels:
             raise ValueError(
@@ -169,6 +169,61 @@ class TensorRingBuffer:
 
         self._write_idx += to_write
         return to_write
+
+    def read_into(self, dst: Tensor) -> int:
+        """Read samples into a pre-allocated buffer ``dst`` of shape ``(channels, N)``.
+
+        Zero-allocation variant of :meth:`read` for real-time audio paths.
+        """
+        if dst.ndim != 2 or dst.shape[0] != self._channels:
+            raise ValueError(f"dst must have shape ({self._channels}, N), got {tuple(dst.shape)}")
+        num_samples = dst.shape[1]
+        if num_samples == 0:
+            return 0
+        available = self.available_read
+        if num_samples > available:
+            from torchfx.realtime.exceptions import BufferUnderrunError
+
+            raise BufferUnderrunError(
+                f"Requested {num_samples} samples but only {available} available",
+                suggestion="Reduce read size or wait for more data",
+            )
+
+        read_pos = self._read_idx & self._mask
+        first_chunk = min(num_samples, self._capacity - read_pos)
+        second_chunk = num_samples - first_chunk
+
+        dst[:, :first_chunk].copy_(self.buffer[:, read_pos : read_pos + first_chunk])
+        if second_chunk > 0:
+            dst[:, first_chunk:].copy_(self.buffer[:, :second_chunk])
+
+        self._read_idx += num_samples
+        return num_samples
+
+    def peek_into(self, dst: Tensor) -> int:
+        """Peek samples into a pre-allocated buffer ``dst`` without advancing read ptr."""
+        if dst.ndim != 2 or dst.shape[0] != self._channels:
+            raise ValueError(f"dst must have shape ({self._channels}, N), got {tuple(dst.shape)}")
+        num_samples = dst.shape[1]
+        if num_samples == 0:
+            return 0
+        available = self.available_read
+        if num_samples > available:
+            from torchfx.realtime.exceptions import BufferUnderrunError
+
+            raise BufferUnderrunError(
+                f"Requested {num_samples} samples but only {available} available",
+                suggestion="Reduce peek size or wait for more data",
+            )
+
+        read_pos = self._read_idx & self._mask
+        first_chunk = min(num_samples, self._capacity - read_pos)
+        second_chunk = num_samples - first_chunk
+
+        dst[:, :first_chunk].copy_(self.buffer[:, read_pos : read_pos + first_chunk])
+        if second_chunk > 0:
+            dst[:, first_chunk:].copy_(self.buffer[:, :second_chunk])
+        return num_samples
 
     def read(self, num_samples: int) -> Tensor:
         """Read samples from the buffer.
@@ -199,27 +254,12 @@ class TensorRingBuffer:
         50
 
         """
-        available = self.available_read
-        if num_samples > available:
-            from torchfx.realtime.exceptions import BufferUnderrunError
-
-            raise BufferUnderrunError(
-                f"Requested {num_samples} samples but only {available} available",
-                suggestion="Reduce read size or wait for more data",
-            )
-
-        read_pos = self._read_idx & self._mask
-        first_chunk = min(num_samples, self._capacity - read_pos)
-        second_chunk = num_samples - first_chunk
-
+        if num_samples < 0:
+            raise ValueError(f"num_samples must be non-negative, got {num_samples}")
         result = torch.empty(
             self._channels, num_samples, dtype=self.buffer.dtype, device=self.buffer.device
         )
-        result[:, :first_chunk] = self.buffer[:, read_pos : read_pos + first_chunk]
-        if second_chunk > 0:
-            result[:, first_chunk:] = self.buffer[:, :second_chunk]
-
-        self._read_idx += num_samples
+        self.read_into(result)
         return result
 
     def peek(self, num_samples: int) -> Tensor:
@@ -244,26 +284,12 @@ class TensorRingBuffer:
             If fewer samples are available than requested.
 
         """
-        available = self.available_read
-        if num_samples > available:
-            from torchfx.realtime.exceptions import BufferUnderrunError
-
-            raise BufferUnderrunError(
-                f"Requested {num_samples} samples but only {available} available",
-                suggestion="Reduce peek size or wait for more data",
-            )
-
-        read_pos = self._read_idx & self._mask
-        first_chunk = min(num_samples, self._capacity - read_pos)
-        second_chunk = num_samples - first_chunk
-
+        if num_samples < 0:
+            raise ValueError(f"num_samples must be non-negative, got {num_samples}")
         result = torch.empty(
             self._channels, num_samples, dtype=self.buffer.dtype, device=self.buffer.device
         )
-        result[:, :first_chunk] = self.buffer[:, read_pos : read_pos + first_chunk]
-        if second_chunk > 0:
-            result[:, first_chunk:] = self.buffer[:, :second_chunk]
-
+        self.peek_into(result)
         return result
 
     def advance_read(self, num_samples: int) -> None:
@@ -283,6 +309,8 @@ class TensorRingBuffer:
             If advancing would go past the write pointer.
 
         """
+        if num_samples < 0:
+            raise ValueError(f"num_samples must be non-negative, got {num_samples}")
         if num_samples > self.available_read:
             from torchfx.realtime.exceptions import BufferUnderrunError
 

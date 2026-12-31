@@ -204,17 +204,15 @@ class TestBiquadStateful:
         f = BiquadLPF(cutoff=1000, q=0.707, fs=44100)
         x = torch.randn(4410)
         f(x)
-        assert f._state_x is not None
-        assert f._state_y is not None
+        assert f._state is not None
 
     def test_reset_state(self) -> None:
         f = BiquadLPF(cutoff=1000, q=0.707, fs=44100)
         x = torch.randn(4410)
         f(x)
-        assert f._state_x is not None
+        assert f._state is not None
         f.reset_state()
-        assert f._state_x is None
-        assert f._state_y is None
+        assert f._state is None
 
     def test_stateful_output_finite(self) -> None:
         """Multiple calls should produce finite output (no divergence)."""

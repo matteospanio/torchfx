@@ -437,7 +437,7 @@ class Gain(FX):
             waveform = waveform * 10 ** (self.gain / 20)
 
         elif self.gain_type == "power" and self.gain != 1:
-            waveform = waveform * 10 ** (math.log10(self.gain) / 2)
+            waveform = waveform * math.sqrt(self.gain)
 
         if self.clamp:
             waveform = torch.clamp(waveform, -1.0, 1.0)
@@ -468,7 +468,7 @@ class Gain(FX):
         if self.gain_type == "db":
             return float(10 ** (self.gain / 20)) if self.gain != 0 else 1.0
         if self.gain_type == "power":
-            return float(10 ** (math.log10(self.gain) / 2)) if self.gain != 1 else 1.0
+            return math.sqrt(self.gain) if self.gain != 1 else 1.0
         return None
 
 
@@ -786,7 +786,8 @@ class PeakNormalizationStrategy(NormalizationStrategy):
 
     def __call__(self, waveform: Tensor, peak: float) -> Tensor:
         max_val = torch.max(torch.abs(waveform))
-        return waveform / max_val * peak if max_val > 0 else waveform
+        safe = torch.where(max_val > 0, max_val, torch.ones_like(max_val))
+        return torch.where(max_val > 0, waveform / safe * peak, waveform)
 
 
 class RMSNormalizationStrategy(NormalizationStrategy):
@@ -809,7 +810,8 @@ class RMSNormalizationStrategy(NormalizationStrategy):
 
     def __call__(self, waveform: Tensor, peak: float) -> Tensor:
         rms = torch.sqrt(torch.mean(waveform**2))
-        return waveform / rms * peak if rms > 0 else waveform
+        safe = torch.where(rms > 0, rms, torch.ones_like(rms))
+        return torch.where(rms > 0, waveform / safe * peak, waveform)
 
 
 class PercentileNormalizationStrategy(NormalizationStrategy):
@@ -843,7 +845,8 @@ class PercentileNormalizationStrategy(NormalizationStrategy):
     def __call__(self, waveform: Tensor, peak: float) -> Tensor:
         abs_waveform = torch.abs(waveform)
         threshold = torch.quantile(abs_waveform, self.percentile / 100, interpolation="linear")
-        return waveform / threshold * peak if threshold > 0 else waveform
+        safe = torch.where(threshold > 0, threshold, torch.ones_like(threshold))
+        return torch.where(threshold > 0, waveform / safe * peak, waveform)
 
 
 class PerChannelNormalizationStrategy(NormalizationStrategy):
@@ -1190,51 +1193,19 @@ class MonoDelayStrategy(DelayStrategy):
         max_delay_samples = delay_samples * taps
         output_length = original_length + max_delay_samples
 
-        # waveform shape: (..., time) or (channels, time)
-        if waveform.ndim == 1:
-            # Single channel: (time,)
-            delayed = torch.zeros(output_length, dtype=waveform.dtype, device=waveform.device)
-            for tap in range(1, taps + 1):
-                tap_delay = delay_samples * tap
-                # First tap always has amplitude 1.0, subsequent taps use feedback
-                # Copy original signal starting
-                feedback_amt = 1.0 if tap == 1 else feedback ** (tap - 1)
-
-                # Copy original signal starting at tap_delay
-                copy_length = min(original_length, output_length - tap_delay)
-                if copy_length > 0:
-                    delayed[tap_delay : tap_delay + copy_length] += (
-                        waveform[:copy_length] * feedback_amt
-                    )
-            return delayed
-
-        elif waveform.ndim == 2:
-            # Multi-channel: (channels, time)
-            delayed = torch.zeros(
-                waveform.size(0), output_length, dtype=waveform.dtype, device=waveform.device
-            )
-            for ch in range(waveform.size(0)):
-                for tap in range(1, taps + 1):
-                    tap_delay = delay_samples * tap
-                    # First tap always has amplitude 1.0, subsequent taps use feedback
-                    feedback_amt = 1.0 if tap == 1 else feedback ** (tap - 1)
-                    # Copy original signal starting at tap_delay
-                    copy_length = min(original_length, output_length - tap_delay)
-                    if copy_length > 0:
-                        delayed[ch, tap_delay : tap_delay + copy_length] += (
-                            waveform[ch, :copy_length] * feedback_amt
-                        )
-            return delayed
-
-        else:
-            # Higher dimensions: (..., time)
-            # Flatten to (channels, time) for processing
-            original_shape = list(waveform.shape)
-            flattened = waveform.view(-1, waveform.size(-1))
-            processed = self.apply_delay(flattened, delay_samples, taps, feedback)
-            # Reshape with extended time dimension
-            new_shape = original_shape[:-1] + [processed.size(-1)]
-            return processed.view(new_shape)
+        # Vectorized across all leading dims: (time,), (channels, time), (..., time)
+        out_shape = list(waveform.shape)
+        out_shape[-1] = output_length
+        delayed = torch.zeros(out_shape, dtype=waveform.dtype, device=waveform.device)
+        for tap in range(1, taps + 1):
+            tap_delay = delay_samples * tap
+            feedback_amt = 1.0 if tap == 1 else feedback ** (tap - 1)
+            copy_length = min(original_length, output_length - tap_delay)
+            if copy_length > 0:
+                delayed[..., tap_delay : tap_delay + copy_length].add_(
+                    waveform[..., :copy_length], alpha=feedback_amt
+                )
+        return delayed
 
 
 class PingPongDelayStrategy(DelayStrategy):
@@ -1770,10 +1741,18 @@ class Compressor(FX):
         # block-wise streaming is state-continuous. See reset_state().
         self._stream_state: dict[str, Tensor] = {}
 
+    _PARAM_ATTRS = frozenset({"ratio", "attack", "release", "fs"})
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        if name in self._PARAM_ATTRS:
+            object.__setattr__(self, "_needs_calculation", True)
+
     def _compute_coeffs(self) -> None:
         """Derive attack/release/RMS coefficients from the times and ``fs``."""
         assert self.fs is not None
         fs = self.fs
+        self._inv_ratio = 0.0 if math.isinf(self.ratio) else 1.0 / self.ratio
         self._aA = 0.0 if self.attack == 0 else math.exp(-1.0 / (self.attack * fs))
         self._aR = 0.0 if self.release == 0 else math.exp(-1.0 / (self.release * fs))
         # The RMS averaging window defaults to the attack time.
@@ -1978,10 +1957,19 @@ class Expander(FX):
         # block-wise streaming is state-continuous. See reset_state().
         self._stream_state: dict[str, Tensor] = {}
 
+    _PARAM_ATTRS = frozenset({"ratio", "attack", "release", "floor", "fs"})
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        if name in self._PARAM_ATTRS:
+            object.__setattr__(self, "_needs_calculation", True)
+
     def _compute_coeffs(self) -> None:
         """Derive attack/release/RMS coefficients from the times and ``fs``."""
         assert self.fs is not None
         fs = self.fs
+        self._slope = self._GATE_SLOPE if math.isinf(self.ratio) else self.ratio - 1.0
+        self._floor_db = self._NO_FLOOR_DB if self.floor is None else self.floor
         self._aA = 0.0 if self.attack == 0 else math.exp(-1.0 / (self.attack * fs))
         self._aR = 0.0 if self.release == 0 else math.exp(-1.0 / (self.release * fs))
         # The RMS averaging window defaults to the attack time.
@@ -2193,6 +2181,13 @@ class Limiter(FX):
         # Per-channel smoothed gain g, carried across forward calls so block-wise
         # streaming has release continuity. See reset_state().
         self._stream_state: dict[str, Tensor] = {}
+
+    _PARAM_ATTRS = frozenset({"threshold", "lookahead", "release", "fs"})
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        super().__setattr__(name, value)
+        if name in self._PARAM_ATTRS:
+            object.__setattr__(self, "_needs_calculation", True)
 
     def _compute_coeffs(self) -> None:
         """Derive ceiling, attack/release coefficients and look-ahead samples from

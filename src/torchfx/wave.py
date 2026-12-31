@@ -270,7 +270,7 @@ class Wave:
             )
         wave._ys = ys
         wave.fs = fs
-        wave._Wave__device = device  # type: ignore[attr-defined]
+        wave._Wave__device = torch.device(device)  # type: ignore[attr-defined]
         wave.metadata = dict(metadata)
         wave._pipeline = pipeline
         return wave
@@ -345,9 +345,9 @@ class Wave:
         save : Method that automatically moves to CPU before saving
 
         """
-        self.__device = device
+        self.__device = torch.device(device)
         self._materialize()
-        self._ys = self._ys.to(device)
+        self._ys = self._ys.to(self.__device)
         return self
 
     def transform(self, func: Callable[..., Tensor], *args, **kwargs) -> "Wave":  # type: ignore
@@ -566,14 +566,14 @@ class Wave:
         # Create parent directories if they don't exist
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Move tensor to CPU for saving
-        audio_data = self.ys.cpu()
+        # Move tensor to CPU (and detach in case grad is attached) for saving
+        audio_data = self.ys.detach().cpu()
 
         # Determine format from extension if not provided
         if format is None:
             ext = output_path.suffix.lower()
             format_map = {".wav": "WAV", ".flac": "FLAC", ".ogg": "OGG"}
-            format = format_map.get(ext, "WAV")  # noqa: A001
+            format = format_map.get(ext)  # noqa: A001 — let soundfile infer other formats
 
         # Map encoding/bits_per_sample to soundfile subtype
         subtype: str | None = None
@@ -708,9 +708,17 @@ class Wave:
 
         apply_fs(f, self.fs)
 
-        # Flatten Sequential into individual steps so consecutive IIR filters
-        # are visible for fusion at materialization time.
-        new_steps = list(f.children()) if isinstance(f, nn.Sequential) else [f]
+        # Recursively flatten nested nn.Sequential into individual steps so
+        # consecutive IIR/biquad/SOS filters are visible for fusion.
+        def _flatten_seq(mod: nn.Module) -> list[nn.Module]:
+            if isinstance(mod, nn.Sequential):
+                out: list[nn.Module] = []
+                for child in mod.children():
+                    out.extend(_flatten_seq(child))
+                return out
+            return [mod]
+
+        new_steps = _flatten_seq(f)
 
         return Wave._deferred(
             self._ys,

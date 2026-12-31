@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import typer
 
-from cli.parsing import EFFECT_REGISTRY, parse_pipeline_specs
+from torchfx.cli.parsing import EFFECT_REGISTRY, parse_pipeline_specs
 
 if TYPE_CHECKING:
     from torchfx.chain import FilterChain
@@ -27,21 +27,35 @@ def save_compiled(pipeline: str, fs: int, path: str | Path) -> None:
     """Compile *pipeline* at *fs* and write a frozen ``.fxg`` artifact to *path*."""
     import torch
 
-    nodes: list[dict[str, Any]] = []
-    for name, kwargs in parse_pipeline_specs(pipeline):
+    from torchfx.filter.fused import build_fused_plan
+
+    raw_effects: list[FX] = []
+    specs: list[tuple[str, dict[str, Any]]] = parse_pipeline_specs(pipeline)
+    effect_meta: dict[int, tuple[str, dict[str, Any]]] = {}
+    for name, kwargs in specs:
         cls, _ = EFFECT_REGISTRY[name]
         try:
             fx = cls(**kwargs)
         except TypeError as exc:
             raise ValueError(f"Invalid parameters for effect '{name}': {exc}") from exc
         fx.compile(fs)  # eager coefficient design
-        sos = getattr(fx, "_sos", None)
+        raw_effects.append(fx)
+        effect_meta[id(fx)] = (name, kwargs)
+
+    # Fuse contiguous SOS stages so the compiled artifact stores one fused SOS
+    # matrix per contiguous filter run.
+    nodes: list[dict[str, Any]] = []
+    for stage in build_fused_plan(raw_effects):
+        sos = getattr(stage, "_sos", None)
         if sos is not None:
             nodes.append({"kind": "sos", "sos": sos.detach().cpu()})
         else:
+            name, kwargs = effect_meta[id(stage)]
             nodes.append({"kind": "effect", "name": name, "kwargs": kwargs})
 
-    torch.save({"version": ARTIFACT_VERSION, "fs": fs, "nodes": nodes}, str(path))
+    out_path = Path(path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save({"version": ARTIFACT_VERSION, "fs": fs, "nodes": nodes}, str(out_path))
 
 
 def load_compiled(path: str | Path) -> FilterChain:
@@ -52,20 +66,28 @@ def load_compiled(path: str | Path) -> FilterChain:
     from torchfx.filter import SOSFilter
 
     data = torch.load(str(path), weights_only=True)
-    if data.get("version") != ARTIFACT_VERSION:
-        raise ValueError(
-            f"Unsupported .fxg version {data.get('version')!r} (expected {ARTIFACT_VERSION})."
-        )
+    if not isinstance(data, dict) or data.get("version") != ARTIFACT_VERSION:
+        ver = data.get("version") if isinstance(data, dict) else type(data).__name__
+        raise ValueError(f"Unsupported .fxg version {ver!r} (expected {ARTIFACT_VERSION}).")
+    if "fs" not in data or "nodes" not in data or not isinstance(data["nodes"], list):
+        raise ValueError("Malformed .fxg artifact: missing 'fs' or 'nodes'.")
     fs = int(data["fs"])
     nodes: list[FX] = []
     for nd in data["nodes"]:
+        if not isinstance(nd, dict) or "kind" not in nd:
+            raise ValueError("Malformed node entry in .fxg artifact.")
         if nd["kind"] == "sos":
             nodes.append(SOSFilter(nd["sos"], fs=fs))
-        else:
-            cls, _ = EFFECT_REGISTRY[nd["name"]]
-            fx = cls(**nd["kwargs"])
+        elif nd["kind"] == "effect":
+            name = nd.get("name")
+            if name not in EFFECT_REGISTRY:
+                raise ValueError(f"Unknown effect {name!r} in .fxg artifact.")
+            cls, _ = EFFECT_REGISTRY[name]
+            fx = cls(**nd.get("kwargs", {}))
             cast(Any, fx).fs = fs
             nodes.append(fx)
+        else:
+            raise ValueError(f"Unknown node kind {nd['kind']!r} in .fxg artifact.")
     return FilterChain(*nodes).freeze()
 
 

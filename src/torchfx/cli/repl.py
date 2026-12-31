@@ -20,7 +20,7 @@ from pathlib import Path
 
 from prompt_toolkit.completion import WordCompleter
 
-from cli.parsing import list_effects, parse_effect_string
+from torchfx.cli.parsing import list_effects, parse_effect_string
 from torchfx.effect import FX
 
 
@@ -234,7 +234,7 @@ def _cmd_preset(state: _ReplState, args: list[str]) -> str:
     sub = args[0].lower()
 
     if sub == "list":
-        from cli.commands.preset import PRESETS_DIR, _ensure_presets_dir
+        from torchfx.cli.commands.preset import PRESETS_DIR, _ensure_presets_dir
 
         _ensure_presets_dir()
         presets = sorted(PRESETS_DIR.glob("*.toml"))
@@ -251,7 +251,7 @@ def _cmd_preset(state: _ReplState, args: list[str]) -> str:
         if not state.effect_specs:
             return "[red]Chain is empty — nothing to save.[/red]"
 
-        from cli.commands.preset import _ensure_presets_dir, _preset_path
+        from torchfx.cli.commands.preset import _ensure_presets_dir, _preset_path
 
         _ensure_presets_dir()
         name = args[1]
@@ -281,8 +281,8 @@ def _cmd_preset(state: _ReplState, args: list[str]) -> str:
         if len(args) < 2:
             return "[red]Usage: preset load <name>[/red]"
 
-        from cli.commands.preset import _preset_path
-        from cli.parsing import load_effects_from_config
+        from torchfx.cli.commands.preset import _preset_path
+        from torchfx.cli.parsing import load_effects_from_config
 
         name = args[1]
         path = _preset_path(name)
@@ -402,39 +402,31 @@ def _cmd_live(state: _ReplState, args: list[str]) -> str:
             # How many frames can we write?
             wp = ring_write[0]
             rp = ring_read[0]
-            available = ring_size - ((wp - rp) % ring_size or ring_size)
-            if available == 0:
-                available = ring_size - ((wp - rp) % ring_size)
 
-            # Only write in blocksize increments so the callback always
-            # gets complete, aligned blocks.
-            if (wp - rp) % ring_size >= ring_size - blocksize and wp != rp:
+            # Only write in blocksize increments when at least one block of space is free.
+            if wp - rp > ring_size - blocksize:
                 # Buffer is nearly full — wait for the callback to consume.
                 time.sleep(blocksize / wave.fs * 0.5)
                 continue
 
-            # Read a block from the source file (loops)
+            # Read a block from the source file (loops, even if audio < blocksize)
             with state.live_lock:
-                start = state.live_position
-                end = start + blocksize
+                import torch
+
                 total_samples = wave.ys.shape[1]
-
-                if start >= total_samples:
-                    state.live_position = 0
-                    start = 0
-                    end = blocksize
-
-                if end > total_samples:
-                    # Wrap: take tail + head
-                    tail = wave.ys[:, start:total_samples].clone()
-                    head = wave.ys[:, 0 : end - total_samples].clone()
-                    import torch
-
-                    chunk = torch.cat([tail, head], dim=1)
-                    state.live_position = end - total_samples
+                if total_samples == 0:
+                    chunk = torch.zeros(n_channels, blocksize, dtype=wave.ys.dtype)
                 else:
-                    chunk = wave.ys[:, start:end].clone()
-                    state.live_position = end
+                    parts: list[torch.Tensor] = []
+                    remaining = blocksize
+                    pos = state.live_position % total_samples
+                    while remaining > 0:
+                        take = min(remaining, total_samples - pos)
+                        parts.append(wave.ys[:, pos : pos + take].clone())
+                        pos = (pos + take) % total_samples
+                        remaining -= take
+                    chunk = parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
+                    state.live_position = pos
 
             # Apply effects — snapshot read is safe (list may be swapped
             # between iterations but each iteration sees a consistent ref).
@@ -606,7 +598,13 @@ def interactive_cmd() -> None:
             if not raw:
                 continue
 
-            parts = shlex.split(raw)
+            try:
+                parts = shlex.split(raw)
+            except ValueError as exc:
+                console.print(f"[red]Syntax error: {exc}[/red]")
+                continue
+            if not parts:
+                continue
             cmd_name = parts[0].lower()
             cmd_args = parts[1:]
 

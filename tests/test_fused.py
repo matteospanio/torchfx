@@ -174,12 +174,11 @@ class TestStateful:
         x = torch.randn(2, 1024)
 
         _ = fused(x)
-        assert fused._state_x is not None
+        assert fused._state is not None
         assert fused._stateful is True
 
         fused.reset_state()
-        assert fused._state_x is None
-        assert fused._state_y is None
+        assert fused._state is None
         assert fused._stateful is False
 
     def test_chunked_equals_contiguous(self):
@@ -204,12 +203,12 @@ class TestStateful:
         fused = FusedSOSCascade(f)
 
         y1 = fused(torch.randn(2, 512))
-        assert fused._state_x is not None
-        assert fused._state_x.shape[1] == 2
+        assert fused._state is not None
+        assert fused._state.shape[1] == 2
 
         # New call with different channel count re-allocates state.
         y2 = fused(torch.randn(4, 512))
-        assert fused._state_x.shape[1] == 4
+        assert fused._state.shape[1] == 4
         assert y1.shape == (2, 512)
         assert y2.shape == (4, 512)
 

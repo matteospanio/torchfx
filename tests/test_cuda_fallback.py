@@ -102,12 +102,12 @@ class TestLogFilterBankCPU:
             fb(x)
 
     def test_invalid_params(self):
-        """Invalid parameters raise assertions."""
-        with pytest.raises(AssertionError):
+        """Invalid parameters raise ValueError."""
+        with pytest.raises(ValueError):
             LogFilterBank(n_bands=1, f_min=100.0, f_max=10000.0)
 
-        with pytest.raises(AssertionError):
+        with pytest.raises(ValueError):
             LogFilterBank(n_bands=5, f_min=-100.0, f_max=10000.0)
 
-        with pytest.raises(AssertionError):
+        with pytest.raises(ValueError):
             LogFilterBank(n_bands=5, f_min=10000.0, f_max=100.0)

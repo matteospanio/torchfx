@@ -175,10 +175,10 @@ def _measure(
                 if x.is_cuda:
                     torch.cuda.synchronize()
             elapsed_s = time.perf_counter() - t0
-        # CUDA launches: count events that correspond to a kernel launch.
+        # CUDA launches: count exact kernel-launch runtime events only.
         cuda_launches = 0
         for ev in prof.key_averages():
-            if "cuda" in ev.key.lower() or "::launchKernel" in ev.key:
+            if ev.key == "cudaLaunchKernel" or "::launchKernel" in ev.key:
                 cuda_launches += int(ev.count)
         native_calls = sum(counts.values())
     else:

@@ -127,28 +127,22 @@ target_compile_definitions(torchfx_ext PRIVATE
 
 target_link_directories(torchfx_ext PRIVATE ${TORCH_LIBRARY_DIRS})
 target_link_libraries(torchfx_ext PRIVATE torch torch_python torch_cpu c10)
+if(TORCHFX_USE_CUDA)
+  target_link_libraries(torchfx_ext PRIVATE torch_cuda c10_cuda CUDA::cudart)
+endif()
 
 
 # Compiler-specific optimisation and standard flags. We avoid `-march=native`
-# / `/arch:` so wheels stay portable across CPUs.
+# / `/arch:` so wheels stay portable across CPUs, and avoid `-ffast-math` /
+# `/fp:fast` because `-ffinite-math-only` breaks `std::isnan`/`std::isinf` in
+# PyTorch headers and `-freciprocal-math` can violate brick-wall limiter ceilings.
 #
-# - GCC / Clang / AppleClang: `-O3 -ffast-math`.
-# - MSVC: `/O2 /fp:fast`, plus an explicit `/std:c++20` because torch
-#   headers use C++20 constructs (designated initializers,
-#   `std::strong_ordering`) that MSVC otherwise rejects with
-#   "requires at least '/std:c++20'", and
-#   `/Zc:__cplusplus` so torch's feature-detection macros see the right
-#   `__cplusplus` value (MSVC defaults to reporting 199711L unless this
-#   conformance flag is set).
+# - GCC / Clang / AppleClang: `-O3 -fno-math-errno -fno-trapping-math`.
+# - MSVC: `/O2`, plus an explicit `/std:c++20` and `/Zc:__cplusplus`.
 target_compile_options(torchfx_ext PRIVATE
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-O3 -ffast-math>
-  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/O2 /fp:fast /std:c++20 /Zc:__cplusplus>
+  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:GNU,Clang,AppleClang>>:-O3 -fno-math-errno -fno-trapping-math>
+  $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/O2 /std:c++20 /Zc:__cplusplus>
 )
-
-find_package(OpenMP QUIET)
-if(OpenMP_CXX_FOUND)
-  target_link_libraries(torchfx_ext PRIVATE OpenMP::OpenMP_CXX)
-endif()
 
 # Install into the torchfx package so `from torchfx import torchfx_ext` works.
 install(TARGETS torchfx_ext LIBRARY DESTINATION torchfx)

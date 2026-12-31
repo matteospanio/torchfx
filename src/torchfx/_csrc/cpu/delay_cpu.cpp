@@ -1,18 +1,7 @@
+#include <ATen/Parallel.h>
 #include <torch/torch.h>
-
-// CPU delay line with feedback and wet/dry mixing.
-//
-// Implements: y[n] = (1 - mix) * x[n] + mix * (x[n] + decay * x[n - delay])
-//           = x[n] + mix * decay * x[n - delay]   for n >= delay
-//           = x[n]                                  for n < delay
-
-// MSVC spells the restrict qualifier `__restrict` (no trailing underscores);
-// GCC, Clang, and AppleClang accept `__restrict__`. Map to the right form.
-#if defined(_MSC_VER)
-#define TORCHFX_RESTRICT __restrict
-#else
-#define TORCHFX_RESTRICT __restrict__
-#endif
+#include <cstdint>
+#include "torchfx/common.h"
 
 template <typename scalar_t>
 static void delay_loop(
@@ -20,23 +9,26 @@ static void delay_loop(
     scalar_t* TORCHFX_RESTRICT out_ptr,
     int64_t C,
     int64_t T,
-    int delay_samples,
+    int64_t delay_samples,
     scalar_t coeff) {
+  auto run_range = [&](int64_t begin, int64_t end) {
+    for (int64_t c = begin; c < end; ++c) {
+      const scalar_t* TORCHFX_RESTRICT in_c = in_ptr + c * T;
+      scalar_t* TORCHFX_RESTRICT out_c = out_ptr + c * T;
 
-  #pragma omp parallel for schedule(static) if(C > 1)
-  for (int64_t c = 0; c < C; ++c) {
-    const scalar_t* in_c = in_ptr + c * T;
-    scalar_t* out_c = out_ptr + c * T;
-
-    // Pre-delay region: output = input (no delayed signal yet)
-    for (int64_t n = 0; n < delay_samples; ++n) {
-      out_c[n] = in_c[n];
+      for (int64_t n = 0; n < delay_samples; ++n) {
+        out_c[n] = in_c[n];
+      }
+      for (int64_t n = delay_samples; n < T; ++n) {
+        out_c[n] = in_c[n] + coeff * in_c[n - delay_samples];
+      }
     }
+  };
 
-    // Post-delay region: output = input + coeff * delayed_input
-    for (int64_t n = delay_samples; n < T; ++n) {
-      out_c[n] = in_c[n] + coeff * in_c[n - delay_samples];
-    }
+  if (C > 1 && C * T >= torchfx::kCpuParallelMinWork) {
+    at::parallel_for(0, C, 1, run_range);
+  } else {
+    run_range(0, C);
   }
 }
 
@@ -45,41 +37,36 @@ torch::Tensor delay_line_forward_cpu(
     int delay_samples,
     double decay,
     double mix) {
-
   TORCH_CHECK(!x.is_cuda(), "delay_line_forward_cpu: input must be on CPU");
+  TORCH_CHECK(x.dim() == 1 || x.dim() == 2,
+              "delay_line_forward_cpu: input must be 1D [T] or 2D [C, T]");
+  TORCH_CHECK(delay_samples >= 0,
+              "delay_line_forward_cpu: delay_samples must be non-negative, got ", delay_samples);
 
   auto x_cont = x.contiguous();
-  const int orig_dim = x_cont.dim();
-  if (orig_dim == 1) {
+  const bool was_1d = (x_cont.dim() == 1);
+  if (was_1d) {
     x_cont = x_cont.unsqueeze(0);
   }
 
   const int64_t C = x_cont.size(0);
   const int64_t T = x_cont.size(1);
 
-  // Short-circuit: if signal is shorter than delay, return dry signal
+  if (C == 0 || T == 0) {
+    return was_1d ? torch::empty({T}, x.options()) : torch::empty({C, T}, x.options());
+  }
+
+  // Clone so caller never receives an aliased view of input.
   if (T <= delay_samples) {
-    return x;
+    return x.clone();
   }
 
   auto output = torch::empty_like(x_cont);
+  AT_DISPATCH_FLOATING_TYPES(x_cont.scalar_type(), "delay_line_forward_cpu", [&] {
+    delay_loop<scalar_t>(
+        x_cont.data_ptr<scalar_t>(), output.data_ptr<scalar_t>(),
+        C, T, static_cast<int64_t>(delay_samples), static_cast<scalar_t>(mix * decay));
+  });
 
-  if (x_cont.dtype() == torch::kFloat32) {
-    delay_loop<float>(
-        x_cont.data_ptr<float>(),
-        output.data_ptr<float>(),
-        C, T, delay_samples,
-        static_cast<float>(mix * decay));
-  } else {
-    delay_loop<double>(
-        x_cont.data_ptr<double>(),
-        output.data_ptr<double>(),
-        C, T, delay_samples,
-        mix * decay);
-  }
-
-  if (orig_dim == 1) {
-    return output.squeeze(0);
-  }
-  return output;
+  return was_1d ? output.squeeze(0) : output;
 }

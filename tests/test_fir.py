@@ -16,8 +16,8 @@ def test_fir_initialization():
     b = [0.1, 0.15, 0.5, 0.15, 0.1]
     fir_filter = FIR(b)
 
-    # Check if kernel is correctly registered
-    assert torch.allclose(fir_filter.kernel[0, 0], torch.tensor(b[::-1], dtype=torch.float32))
+    # Check if kernel is correctly registered (canonical float64 taps)
+    assert torch.allclose(fir_filter.kernel[0, 0], torch.tensor(b[::-1], dtype=torch.float64))
 
 
 def test_fir_forward(sample_signal):

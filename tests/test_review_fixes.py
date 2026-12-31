@@ -68,7 +68,7 @@ class TestFusedCascadeFsChange:
         fused = FusedSOSCascade(LoButterworth(cutoff=100, order=4, fs=1000))
         for _ in range(3):
             fused(x)
-        assert fused._state_y is not None
+        assert fused._state is not None
 
         fused.fs = 2000
         out_after = fused(x)
