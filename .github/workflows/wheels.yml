@@ -36,7 +36,7 @@ jobs:
         env:
           TORCHFX_NO_CUDA: "1"
         run: |
-          python -m build --wheel --no-isolation --config-setting=wheel.platlib=false
+          python -m build --wheel --no-isolation --skip-dependency-check --config-setting=wheel.platlib=false
           python -c '
           import glob, zipfile
           wheels = glob.glob("dist/*-py3-none-any.whl")
