@@ -223,6 +223,30 @@ class IIR(AbstractFilter):
         """
         self._state = None
 
+    def certify(self) -> tuple[str, float]:
+        """Certify pole stability via Fluxion's Jury stability checker.
+
+        Returns ``(verdict, margin)`` where ``verdict`` is e.g.
+        ``"certified-stable"``, ``"marginally-stable"``, or ``"unstable"``,
+        and ``margin`` is the minimum pole distance from the unit circle.
+
+        """
+        if self._sos is None or (
+            not self._frozen and (self.fs != self._coeff_fs or self._params_dirty)
+        ):
+            if self.fs is None:
+                raise ValueError(NONE_FS_ERR)
+            self.compute_coefficients()
+            self._coeff_fs = self.fs
+            self._params_dirty = False
+        assert self._sos is not None
+        import fluxion
+
+        verdict, margin = fluxion.certify_sos(
+            self._sos.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        )
+        return str(verdict), float(margin)
+
 
 class Butterworth(IIR):
     """Butterworth filter with maximally flat passband response.

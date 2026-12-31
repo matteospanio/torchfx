@@ -168,8 +168,12 @@ class RealtimeProcessor:
         self._output_buffer = TensorRingBuffer(capacity, ch_out)
         # Pre-allocated scratch chunks for zero-allocation audio callback and worker reads
         self._dsp_chunk = torch.empty(ch_in, config.buffer_size, dtype=torch.float32)
+        self._rt_out_chunk = torch.empty(ch_out, config.buffer_size, dtype=torch.float32)
         self._cb_chunk = torch.empty(ch_out, config.buffer_size, dtype=torch.float32)
         self._reset_requested = False
+
+        # Optional Fluxion zero-allocation RT fast path for pure-SOS CPU chains.
+        self._rt_chain: Any = self._build_rt_chain(ch_in, ch_out, config.buffer_size)
 
         # Thread-safe parameter updates: pending dicts drained at each DSP worker
         # iteration. ``_pending_params`` are instant; ``_pending_ramps`` request a
@@ -218,6 +222,51 @@ class RealtimeProcessor:
         """Stop processing on context exit."""
         if self._running:
             self.stop()
+
+    @staticmethod
+    def _sos_to_2d_f32(sos: Tensor) -> Any:
+        import numpy as np
+
+        arr = np.asarray(sos.detach().cpu().numpy(), dtype=np.float64)
+        a0 = arr[:, 3:4]
+        if np.any(a0 != 1.0):
+            arr = arr / a0
+        return np.ascontiguousarray(arr[:, [0, 1, 2, 4, 5]], dtype=np.float32)
+
+    def _build_rt_chain(self, ch_in: int, ch_out: int, buffer_size: int) -> Any:
+        """Build a multichannel ``fluxion.RtChain`` when the plan is a single SOS cascade."""
+        if ch_in != ch_out or len(self._plan) != 1:
+            return None
+        stage = self._plan[0]
+        sos = getattr(stage, "_sos", None)
+        if not isinstance(sos, torch.Tensor) or sos.ndim != 2 or sos.shape[1] != 6:
+            return None
+        try:
+            import fluxion
+
+            return cast(Any, fluxion.RtChain).from_sections(
+                self._sos_to_2d_f32(sos),
+                max_block=int(buffer_size),
+                channels=int(ch_in),
+            )
+        except Exception:
+            return None
+
+    def _sync_rt_chain(self, *, reset: bool) -> None:
+        """Push updated SOS coefficients into ``self._rt_chain`` if active."""
+        if self._rt_chain is None or len(self._plan) != 1:
+            return
+        sos = getattr(self._plan[0], "_sos", None)
+        if not isinstance(sos, torch.Tensor):
+            self._rt_chain = None
+            return
+        try:
+            self._rt_chain.set_coeffs(self._sos_to_2d_f32(sos))
+            if reset:
+                self._rt_chain.reset()
+        except Exception:
+            # Unstable/incompatible update — fall back cleanly to PyTorch plan.
+            self._rt_chain = None
 
     @staticmethod
     def _normalize_effects(effects: Sequence[FX] | nn.Sequential) -> list[FX]:
@@ -438,6 +487,7 @@ class RealtimeProcessor:
                 reset_state = getattr(effect, "reset_state", None)
                 if callable(reset_state):
                     reset_state()
+            self._sync_rt_chain(reset=reset)
         elif hasattr(effect, "_compute_coeffs") and getattr(effect, "fs", None) is not None:
             cast(Any, effect)._compute_coeffs()
             if reset:
@@ -668,6 +718,8 @@ class RealtimeProcessor:
         while True:
             if self._reset_requested:
                 self._reset_requested = False
+                if self._rt_chain is not None:
+                    self._rt_chain.reset()
                 for stage in self._plan:
                     reset_fn = getattr(stage, "reset_state", None)
                     if callable(reset_fn):
@@ -688,18 +740,22 @@ class RealtimeProcessor:
             self._apply_pending_params()
             self._input_buffer.read_into(self._dsp_chunk)
 
-            x = self._dsp_chunk
-            for stage in self._plan:
-                x = stage(x)
+            if self._rt_chain is not None:
+                self._rt_chain.process_planar(self._dsp_chunk.numpy(), self._rt_out_chunk.numpy())
+                x = self._rt_out_chunk
+            else:
+                x = self._dsp_chunk
+                for stage in self._plan:
+                    x = stage(x)
 
-            if x.shape[-1] != chunk_size:
-                raise RealtimeError(
-                    f"RealtimeProcessor requires chunk-length-preserving effects, "
-                    f"but {type(stage).__name__} changed length from "
-                    f"{chunk_size} to {x.shape[-1]}.",
-                    suggestion="Avoid effects that change time dimension (e.g. Delay with "
-                    "taps>1) in the realtime chain, or pre-process them with StreamProcessor.",
-                )
+                if x.shape[-1] != chunk_size:
+                    raise RealtimeError(
+                        f"RealtimeProcessor requires chunk-length-preserving effects, "
+                        f"but {type(stage).__name__} changed length from "
+                        f"{chunk_size} to {x.shape[-1]}.",
+                        suggestion="Avoid effects that change time dimension (e.g. Delay with "
+                        "taps>1) in the realtime chain, or pre-process them with StreamProcessor.",
+                    )
 
             out_ch = self._output_buffer.channels
             if x.shape[0] != out_ch:
@@ -728,6 +784,8 @@ class RealtimeProcessor:
             return
         self._input_buffer.clear()
         self._output_buffer.clear()
+        if self._rt_chain is not None:
+            self._rt_chain.reset()
         for stage in self._plan:
             reset_state = getattr(stage, "reset_state", None)
             if callable(reset_state):

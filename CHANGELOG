@@ -9,6 +9,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Fluxion Rust CPU backend (`fluxion-dsp>=0.3.0`).** Replaced the `libtorch`-linked
+  C++ CPU kernels with pre-built `abi3` Rust kernels from `fluxion-dsp` (AVX2 8×8
+  stateful SOS + Rayon parallel dynamics/reverb/delay), making CPU wheels pure Python
+  with zero `libtorch` ABI coupling. Added `torchfx.is_cuda_extension_available()`.
+- **Stability certification & portable JSON `.fxg`.** Added `.certify()` on `IIR`,
+  `Biquad`, `SOSFilter`, `FusedSOSCascade`, `FilterChain`, and `LearnableFilter`,
+  plus `FilterChain.export_fxg()` / `FilterChain.from_fxg()`. Pure-SOS pipelines
+  compile to standard Fluxion JSON `.fxg`; mixed pipelines use TorchFX v2 JSON
+  (legacy v1 `torch.save` artifacts remain loadable with a `DeprecationWarning`).
+- **Multichannel `fluxion.RtChain` realtime fast path.** `RealtimeProcessor` now
+  accelerates pure-SOS CPU chains via `fluxion.RtChain.from_sections(..., channels=C)`
+  with zero-allocation `process_planar` and hot coefficient swaps.
+- **Polyphase resampling & extended effects.** Added `Wave.resample(target_fs)` backed
+  by `fluxion.ensure_fs` (and wired `torchfx convert --rate`), plus 8 new effects
+  (`Chorus`, `Flanger`, `Phaser`, `Overdrive`, `Tremolo`, `PitchShift`, `TimeStretch`,
+  `Loudnorm`) registered in the CLI `EFFECT_REGISTRY`.
+
 ### Changed
 
 - **Direct Form II Transposed (DF2T) internal IIR state.** Unified native CPU and

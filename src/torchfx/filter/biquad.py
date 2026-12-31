@@ -217,6 +217,24 @@ class Biquad(AbstractFilter):
         """Clear accumulated filter state."""
         self._state = None
 
+    def certify(self) -> tuple[str, float]:
+        """Certify pole stability via Fluxion's Jury stability checker."""
+        if self._sos is None or (
+            not self._frozen and (self.fs != self._coeff_fs or self._params_dirty)
+        ):
+            if self.fs is None:
+                raise ValueError("Sample rate (fs) must be set before certifying.")
+            self.compute_coefficients()
+            self._coeff_fs = self.fs
+            self._params_dirty = False
+        assert self._sos is not None
+        import fluxion
+
+        verdict, margin = fluxion.certify_sos(
+            self._sos.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        )
+        return str(verdict), float(margin)
+
     @staticmethod
     def _compute_omega_alpha(
         cutoff: float,

@@ -43,12 +43,19 @@ def _reject_channel_coupled(effect: nn.Module) -> None:
     """
     from torchfx.effect import (
         Delay,
+        Loudnorm,
         Normalize,
         PerChannelNormalizationStrategy,
         PingPongDelayStrategy,
     )
 
     for module in effect.modules():
+        if isinstance(module, Loudnorm):
+            raise ValueError(
+                "batch_process cannot apply Loudnorm: integrated LUFS normalization "
+                "measures loudness across all channels and the whole programme, so "
+                "batched signals would leak into each other. Apply Loudnorm per signal."
+            )
         if isinstance(module, Normalize) and not isinstance(
             module.strategy, PerChannelNormalizationStrategy
         ):

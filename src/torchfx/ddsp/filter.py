@@ -113,6 +113,22 @@ class LearnableFilter(nn.Module, abc.ABC):
         fs = int(self.fs) if self.fs is not None else None
         return SOSFilter(sos, fs=fs)
 
+    @torch.no_grad()
+    def certify(self) -> tuple[str, float]:
+        """Certify pole stability of the current learned SOS sections via Fluxion."""
+        import fluxion
+
+        sos_np = (
+            self.sos()
+            .detach()
+            .reshape(-1, 6)
+            .to(device="cpu", dtype=torch.float32)
+            .contiguous()
+            .numpy()
+        )
+        verdict, margin = fluxion.certify_sos(sos_np)
+        return str(verdict), float(margin)
+
 
 class LearnableLowpass(LearnableFilter):
     """Trainable second-order low-pass filter (learnable ``cutoff`` and ``q``).

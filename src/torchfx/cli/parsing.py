@@ -41,14 +41,22 @@ from typing import TYPE_CHECKING, Any
 
 from torchfx.effect import (
     FX,
+    Chorus,
     Compressor,
     Delay,
     Expander,
+    Flanger,
     Gain,
     Gate,
     Limiter,
+    Loudnorm,
     Normalize,
+    Overdrive,
+    Phaser,
+    PitchShift,
     Reverb,
+    TimeStretch,
+    Tremolo,
 )
 
 if TYPE_CHECKING:
@@ -102,6 +110,14 @@ EFFECT_REGISTRY: dict[str, tuple[type[FX], list[str]]] = {
     "expander": (Expander, ["threshold", "ratio", "attack", "release"]),
     "gate": (Gate, ["threshold", "attack", "release", "floor"]),
     "limiter": (Limiter, ["threshold", "lookahead", "release"]),
+    "chorus": (Chorus, ["rate", "depth", "delay", "mix"]),
+    "flanger": (Flanger, ["rate", "depth", "delay", "feedback", "mix"]),
+    "phaser": (Phaser, ["rate", "depth", "feedback", "mix"]),
+    "overdrive": (Overdrive, ["gain", "colour"]),
+    "tremolo": (Tremolo, ["rate", "depth"]),
+    "pitchshift": (PitchShift, ["cents"]),
+    "timestretch": (TimeStretch, ["ratio"]),
+    "loudnorm": (Loudnorm, ["target", "ceiling"]),
     # ── biquad filters ──────────────────────────────────────
     "lowpass": (BiquadLPF, ["cutoff", "q"]),
     "highpass": (BiquadHPF, ["cutoff", "q"]),

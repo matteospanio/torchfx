@@ -428,6 +428,38 @@ class Wave:
             metadata=self.metadata,
         )
 
+    def resample(self, target_fs: int) -> "Wave":
+        """Resample this wave to ``target_fs`` Hz using Fluxion's polyphase resampler.
+
+        Returns a new :class:`Wave` on the original device and dtype with
+        ``fs == target_fs``. No-op clone when ``target_fs == self.fs``.
+
+        """
+        from torchfx.validation import validate_sample_rate
+
+        validate_sample_rate(target_fs)
+        self._materialize()
+        if target_fs == self.fs:
+            return Wave(
+                self._ys.clone(),
+                self.fs,
+                device=self._ys.device,
+                metadata=self.metadata,
+            )
+        import fluxion
+
+        orig_device = self._ys.device
+        orig_dtype = self._ys.dtype
+        src_np = self._ys.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        out_np = fluxion.ensure_fs(src_np, int(self.fs), int(target_fs))
+        out_t = torch.from_numpy(out_np).to(device=orig_device, dtype=orig_dtype)
+        return Wave(
+            out_t,
+            int(target_fs),
+            device=orig_device,
+            metadata=self.metadata,
+        )
+
     @classmethod
     def from_file(
         cls,

@@ -109,6 +109,15 @@ class FusedSOSCascade(FX):
             sos[-1, :3] *= self._gain
         return sos
 
+    def certify(self) -> tuple[str, float]:
+        """Certify pole stability of the fused SOS cascade via Fluxion."""
+        import fluxion
+
+        verdict, margin = fluxion.certify_sos(
+            self._sos.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        )
+        return str(verdict), float(margin)
+
     def _recompute(self) -> None:
         """Re-derive the fused SOS matrix for the current ``fs``."""
         from torchfx.filter.__base import AbstractFilter

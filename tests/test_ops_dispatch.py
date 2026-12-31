@@ -35,12 +35,13 @@ class TestAvailability:
         assert _ops.is_native_available() is True
 
     def test_extension_importable(self):
-        """The pre-built extension module must be importable."""
-        from torchfx import torchfx_ext
+        """Fluxion CPU backend is always importable; CUDA extension is optional."""
+        from fluxion import _fluxion
 
-        assert hasattr(torchfx_ext, "biquad_forward")
-        assert hasattr(torchfx_ext, "sos_forward")
-        assert hasattr(torchfx_ext, "delay_line_forward")
+        assert hasattr(_fluxion, "sos_forward_stateful_f32")
+        assert hasattr(_fluxion, "compressor_forward_stateful_f32")
+        assert hasattr(_fluxion, "delay_line_forward_f32")
+        assert isinstance(_ops.is_cuda_extension_available(), bool)
 
 
 # ---------- biquad dispatch ----------

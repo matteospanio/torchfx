@@ -95,3 +95,48 @@ class FilterChain(nn.Sequential):
                 name += f" [{sections} SOS section(s)]"
             lines.append(f"  [{i}] {name}")
         return "\n".join(lines)
+
+    def certify(self) -> tuple[str, float]:
+        """Certify pole stability across all SOS filter stages in the chain.
+
+        Returns ``("certified-stable", inf)`` when the chain contains no IIR/SOS
+        filter stages; otherwise aggregates all SOS sections and runs Fluxion's
+        Jury stability check.
+
+        """
+        import fluxion
+        import torch
+
+        from torchfx.filter.fused import build_fused_plan
+
+        sos_parts: list[torch.Tensor] = []
+        for stage in build_fused_plan(list(self.children())):
+            sos = getattr(stage, "_sos", None)
+            if sos is not None:
+                sos_parts.append(sos.detach().to(device="cpu", dtype=torch.float32))
+        if not sos_parts:
+            return ("certified-stable", float("inf"))
+        stacked = torch.cat(sos_parts, dim=0).contiguous().numpy()
+        verdict, margin = fluxion.certify_sos(stacked)
+        return str(verdict), float(margin)
+
+    def export_fxg(self, path: str, fs: int, *, force: bool = False) -> tuple[str, float]:
+        """Export this chain to a portable JSON ``.fxg`` file.
+
+        Pure-SOS chains are written in standard Fluxion ``.fxg`` format via
+        ``fluxion.save_biquad_fxg`` (interoperable with Fluxion CLI / Rust / C /
+        WASM). Mixed chains are written in TorchFX's v2 JSON envelope.
+
+        """
+        from pathlib import Path
+
+        from torchfx.cli.commands.compile import export_chain_fxg
+
+        return export_chain_fxg(self, fs, Path(path), force=force)
+
+    @classmethod
+    def from_fxg(cls, path: str) -> FilterChain:
+        """Load a ``.fxg`` file (Fluxion JSON, TorchFX v2 JSON, or legacy v1)."""
+        from torchfx.cli.commands.compile import load_compiled
+
+        return load_compiled(path)

@@ -75,3 +75,12 @@ class SOSFilter(FX):
     def reset_state(self) -> None:
         """Clear accumulated DF2T state."""
         self._state = None
+
+    def certify(self) -> tuple[str, float]:
+        """Certify pole stability via Fluxion's Jury stability checker."""
+        import fluxion
+
+        verdict, margin = fluxion.certify_sos(
+            self._sos.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        )
+        return str(verdict), float(margin)

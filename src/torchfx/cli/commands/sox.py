@@ -59,18 +59,9 @@ def convert_cmd(
 
     wave = Wave.from_file(src)
 
-    # Resample (with anti-aliasing lowpass before downsampling)
+    # Resample via Fluxion's polyphase resampler
     if sample_rate is not None and sample_rate != wave.fs:
-        if sample_rate < wave.fs:
-            from torchfx.filter.iir import LoButterworth
-
-            aa_cutoff = 0.45 * sample_rate
-            wave = wave | LoButterworth(cutoff=aa_cutoff, order=8, fs=wave.fs)
-        new_length = max(1, int(round(wave.ys.shape[1] * sample_rate / wave.fs)))
-        wave.ys = torch.nn.functional.interpolate(
-            wave.ys.unsqueeze(0), size=new_length, mode="linear", align_corners=False
-        ).squeeze(0)
-        wave.fs = sample_rate
+        wave = wave.resample(sample_rate)
 
     # Channel conversion
     if channels is not None and channels != wave.channels():
