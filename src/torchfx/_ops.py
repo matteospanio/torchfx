@@ -1,18 +1,8 @@
-"""Native C++/CUDA extension dispatch for torchfx.
+"""Native Rust (Fluxion) + optional CUDA extension dispatch for torchfx.
 
-The precompiled ``torchfx_ext`` module exposes the kernels backing every
-stateful filter in TorchFX:
-
-- ``biquad_forward``     — single biquad section (DF1, CUDA or CPU)
-- ``sos_forward``        — K-section SOS cascade (CUDA or CPU)
-- ``delay_line_forward`` — fused delay with feedback and wet/dry mix
-  (CUDA or CPU)
-
-The kernels are dispatched based on the input tensor's device. The threshold
-``PARALLEL_SCAN_THRESHOLD`` (default 2048 samples) selects between the
-sequential C++ kernel and the CUDA Blelloch parallel-scan kernel for SOS
-cascades.
-
+CPU kernels are served by the pre-built Rust ``fluxion-dsp`` package (ABI3 wheel,
+zero ``libtorch`` ABI coupling). CUDA kernels are served by the optional compiled
+``torchfx_ext`` extension when installed in a CUDA build.
 """
 
 from __future__ import annotations
@@ -20,47 +10,49 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import torch
+from fluxion import _fluxion as _flux_mod
 
-from torchfx import torchfx_ext as _ext  # type: ignore[attr-defined]
+_flux: Any = _flux_mod
+
+try:
+    from torchfx import torchfx_ext as _cuda_ext  # type: ignore[attr-defined]
+except ImportError:
+    _cuda_ext = None
 
 if TYPE_CHECKING:
     from torch import Tensor
 
 logger = logging.getLogger(__name__)
 
-# Dispatch boundary: signals with T <= threshold use the sequential CUDA kernel;
-# longer signals use the work-efficient parallel scan. The crossover is dtype-
-# dependent (measured on an RTX 3070 via benchmarks/bench_threshold_sweep.py): the
-# parallel scan is ~flat at its launch overhead (~135 us) regardless of dtype,
-# while the sequential kernel grows ~2x faster in FP64 than FP32 — so FP64 hits the
-# crossover sooner. float32 sequential wins up to ~2560 samples; float64 to ~1024.
-# A single 2048 default would leave FP64 ~57% slower at T~2048, so the default is
-# dtype-aware (use _default_threshold).
+# Dispatch boundary: signals with T <= threshold use the fused sequential CUDA
+# kernel; longer signals use the single-pass decoupled-look-back parallel scan.
 PARALLEL_SCAN_THRESHOLD = 2048  # float32 default
-PARALLEL_SCAN_THRESHOLD_FP64 = 1024  # float64 default (FP64 scan overhead is hit sooner)
+PARALLEL_SCAN_THRESHOLD_FP64 = 1024  # float64 default
 
 
 def _default_threshold(dtype: torch.dtype) -> int:
-    """Dtype-aware sequential-vs-parallel-scan default boundary (see above)."""
+    """Dtype-aware sequential-vs-parallel-scan default boundary."""
     return PARALLEL_SCAN_THRESHOLD_FP64 if dtype == torch.float64 else PARALLEL_SCAN_THRESHOLD
 
 
+def _require_cuda_ext() -> Any:
+    """Return the compiled CUDA extension or raise a clear RuntimeError."""
+    if _cuda_ext is None:
+        raise RuntimeError(
+            "CUDA tensor passed to TorchFX, but the optional CUDA extension "
+            "(torchfx_ext) is not installed. Reinstall TorchFX with CUDA support "
+            "or move tensors to CPU."
+        )
+    return _cuda_ext
+
+
 def _select_native_dtype(x: Tensor) -> torch.dtype:
-    """Select native kernel dtype for an input tensor.
+    """Select native kernel dtype for an input tensor (float32 or float64).
 
-    Both the CPU and CUDA native IIR/biquad kernels are templated on float32 and
-    float64. The native execution dtype follows the input: float64 in → float64,
-    float32 in → float32. This lets float32 inputs run the FP32 GPU path (a large
-    win on consumer cards with a 1:32 FP32:FP64 ratio) instead of being upcast.
-
-    Half-precision inputs are rejected rather than silently upcast: the IIR
-    feedback recurrence is not numerically safe in float16/bfloat16.
-
-    Raises
-    ------
-    TypeError
-        If ``x`` is not floating point, or uses ``float16``/``bfloat16``.
+    Half-precision inputs are rejected for IIR kernels: feedback recurrences are
+    not numerically safe in float16/bfloat16.
 
     """
     if not x.is_floating_point():
@@ -74,19 +66,49 @@ def _select_native_dtype(x: Tensor) -> torch.dtype:
     return torch.float64 if x.dtype == torch.float64 else torch.float32
 
 
+def _normalize_2d(
+    x: Tensor, *, allow_half: bool = True
+) -> tuple[Tensor, torch.Size, torch.dtype, torch.dtype]:
+    """Validate and reshape ``x`` of shape ``[..., T]`` to 2D ``[C, T]`` in native dtype."""
+    if x.ndim < 1:
+        raise ValueError("Input tensor must have at least 1 dimension.")
+    if allow_half:
+        if not x.is_floating_point():
+            raise TypeError("Input tensor must use a floating-point dtype.")
+        native_dtype = torch.float64 if x.dtype == torch.float64 else torch.float32
+    else:
+        native_dtype = _select_native_dtype(x)
+
+    orig_shape = x.shape
+    orig_dtype = x.dtype
+    if x.ndim == 1:
+        x_2d = x.unsqueeze(0)
+    elif x.ndim == 2:
+        x_2d = x
+    else:
+        x_2d = x.reshape(-1, x.size(-1))
+
+    x_native = x_2d if x_2d.dtype == native_dtype else x_2d.to(dtype=native_dtype)
+    return x_native, orig_shape, orig_dtype, native_dtype
+
+
+def _restore_shape(y_native: Tensor, orig_shape: torch.Size, orig_dtype: torch.dtype) -> Tensor:
+    """Restore original dtype and shape from a 2D native kernel output."""
+    y = y_native if y_native.dtype == orig_dtype else y_native.to(dtype=orig_dtype)
+    if len(orig_shape) == 1:
+        return y.squeeze(0)
+    if len(orig_shape) == 2:
+        return y
+    return y.reshape(orig_shape)
+
+
+def _as_cpu_numpy(t: Tensor) -> np.ndarray[Any, Any]:
+    """Zero-copy view of a CPU tensor as a C-contiguous NumPy array."""
+    return t.detach().contiguous().numpy()
+
+
 def is_native_available() -> bool:
-    """Check whether the native C++/CUDA extension is available.
-
-    Always returns ``True`` in supported installs: the extension is compiled
-    at install time and bundled into the wheel. A ``False`` value would
-    indicate the import of ``torchfx_ext`` failed, which means the install
-    is broken.
-
-    Examples
-    --------
-    >>> from torchfx import is_native_available
-    >>> is_native_available()
-    True
+    """Check whether native DSP kernels are available (always True via ``fluxion-dsp``).
 
     .. versionadded:: 0.5.0
 
@@ -94,148 +116,147 @@ def is_native_available() -> bool:
     return True
 
 
+def is_cuda_extension_available() -> bool:
+    """Check whether the optional compiled CUDA extension (``torchfx_ext``) is loaded."""
+    return _cuda_ext is not None
+
+
 def biquad_forward(
     x: Tensor,
     b: Tensor,
     a: Tensor,
-    state_x: Tensor | None,
-    state_y: Tensor | None,
+    state: Tensor | None = None,
     *,
     a1_f64: float | None = None,
     a2_f64: float | None = None,
     threshold: int | None = None,
-) -> tuple[Tensor, Tensor, Tensor]:
-    """Dispatch biquad filter to native kernel.
+) -> tuple[Tensor, Tensor]:
+    """Dispatch a single DF2T biquad section to the native kernel.
 
-    Returns ``(y, new_state_x, new_state_y)``.
-
-    Parameters
-    ----------
-    a1_f64, a2_f64 : float, optional
-        Pre-extracted feedback coefficients as Python floats.  When supplied,
-        avoids a ``float()`` call per forward — which on CUDA triggers a
-        GPU→CPU synchronisation.
-    threshold : int, optional
-        Sequential-vs-parallel-scan boundary for the CUDA path (signals with
-        ``T <= threshold`` use the sequential kernel). Defaults to
-        :data:`PARALLEL_SCAN_THRESHOLD`. Pass ``0`` to force the parallel scan or
-        a large value to force the sequential kernel — used by the dispatch
-        crossover ablation. Ignored on CPU.
+    Returns ``(y, new_state)`` where ``new_state`` has shape ``[C, 2]``.
 
     """
-    # Ensure state tensors exist
-    C = x.shape[0] if x.ndim >= 2 else 1
-    device = x.device
-    dtype = _select_native_dtype(x)
-    if threshold is None:
-        threshold = _default_threshold(dtype)
+    x_native, orig_shape, orig_dtype, dtype = _normalize_2d(x, allow_half=False)
+    C = x_native.size(0)
+    device = x_native.device
 
-    if state_x is None:
-        state_x = torch.zeros(C, 2, device=device, dtype=dtype)
-    if state_y is None:
-        state_y = torch.zeros(C, 2, device=device, dtype=dtype)
-
-    # Use pre-extracted floats when available to avoid GPU→CPU sync.
     if a1_f64 is None or a2_f64 is None:
-        a_native = a if a.dtype == dtype else a.to(dtype=dtype)
-        a1_f64 = float(a_native[1])
-        a2_f64 = float(a_native[2])
+        a_cpu = a.detach().cpu() if a.is_cuda else a
+        a1_f64 = float(a_cpu[1])
+        a2_f64 = float(a_cpu[2])
 
-    x_native = x if x.dtype == dtype else x.to(dtype=dtype)
-    b_native = b if b.dtype == dtype else b.to(dtype=dtype)
-    sx = (
-        state_x
-        if (state_x.device == device and state_x.dtype == dtype)
-        else state_x.to(device=device, dtype=dtype)
-    )
-    sy = (
-        state_y
-        if (state_y.device == device and state_y.dtype == dtype)
-        else state_y.to(device=device, dtype=dtype)
-    )
+    if x_native.is_cuda:
+        ext = _require_cuda_ext()
+        if threshold is None:
+            threshold = _default_threshold(dtype)
+        st = (
+            torch.zeros(C, 2, device=device, dtype=dtype)
+            if state is None
+            else (
+                state
+                if (state.device == device and state.dtype == dtype)
+                else state.to(device=device, dtype=dtype)
+            )
+        )
+        b_native = b if (b.dtype == dtype and b.device.type == "cpu") else b.to(dtype=dtype)
+        y_native, new_state = ext.biquad_forward(x_native, b_native, a1_f64, a2_f64, st, threshold)
+        return _restore_shape(y_native, orig_shape, orig_dtype), new_state
 
-    result: tuple[Tensor, Tensor, Tensor] = _ext.biquad_forward(
-        x_native,
-        b_native,
-        a1_f64,
-        a2_f64,
-        sx,
-        sy,
-        threshold,
+    # CPU path: Fluxion stateful 1-section SOS (zero-copy NumPy <-> Torch).
+    b_cpu = b.detach().cpu() if b.is_cuda else b.detach()
+    np_dtype = np.float64 if dtype == torch.float64 else np.float32
+    sos_np = np.array(
+        [[float(b_cpu[0]), float(b_cpu[1]), float(b_cpu[2]), a1_f64, a2_f64]],
+        dtype=np_dtype,
     )
-    return result
+    st_np = None
+    if state is not None:
+        st_cpu = (
+            state
+            if (state.device.type == "cpu" and state.dtype == dtype)
+            else state.to(device="cpu", dtype=dtype)
+        )
+        st_np = _as_cpu_numpy(st_cpu.unsqueeze(0))
+
+    fn = (
+        _flux.sos_forward_stateful_f64 if dtype == torch.float64 else _flux.sos_forward_stateful_f32
+    )
+    y_np, st_out_np = fn(_as_cpu_numpy(x_native), sos_np, st_np)
+    y_native = torch.from_numpy(y_np)
+    new_state = torch.from_numpy(st_out_np).squeeze(0)
+    return _restore_shape(y_native, orig_shape, orig_dtype), new_state
 
 
 def parallel_iir_forward(
     x: Tensor,
     sos: Tensor,
-    state_x: Tensor | None,
-    state_y: Tensor | None,
+    state: Tensor | None = None,
     *,
     sos_cpu: Tensor | None = None,
     threshold: int | None = None,
-) -> tuple[Tensor, Tensor, Tensor]:
-    """Dispatch SOS cascade to native kernel.
+) -> tuple[Tensor, Tensor]:
+    """Dispatch a DF2T SOS cascade to the native kernel.
 
-    Returns ``(y, new_state_x, new_state_y)``.
-
-    Parameters
-    ----------
-    sos_cpu : Tensor, optional
-        Pre-computed CPU copy of the SOS matrix on the native execution dtype
-        (float32 or float64). When supplied,
-        avoids a per-call CUDA→CPU transfer that otherwise triggers a device
-        synchronisation.
-    threshold : int, optional
-        Sequential-vs-parallel-scan boundary for the CUDA path (per section).
-        Defaults to :data:`PARALLEL_SCAN_THRESHOLD`. Pass ``0`` to force the
-        parallel scan or a large value to force the sequential kernel — used by
-        the dispatch crossover ablation. Ignored on CPU.
+    Returns ``(y, new_state)`` where ``new_state`` has shape ``[K, C, 2]``.
 
     """
-    C = x.shape[0] if x.ndim >= 2 else 1
+    x_native, orig_shape, orig_dtype, dtype = _normalize_2d(x, allow_half=False)
+    C = x_native.size(0)
     K = sos.shape[0]
-    device = x.device
-    dtype = _select_native_dtype(x)
-    if threshold is None:
-        threshold = _default_threshold(dtype)
+    device = x_native.device
 
-    if state_x is None:
-        state_x = torch.zeros(K, C, 2, device=device, dtype=dtype)
-    if state_y is None:
-        state_y = torch.zeros(K, C, 2, device=device, dtype=dtype)
+    if x_native.is_cuda:
+        ext = _require_cuda_ext()
+        if threshold is None:
+            threshold = _default_threshold(dtype)
+        st = (
+            torch.zeros(K, C, 2, device=device, dtype=dtype)
+            if state is None
+            else (
+                state
+                if (state.device == device and state.dtype == dtype)
+                else state.to(device=device, dtype=dtype)
+            )
+        )
+        sos_device = (
+            sos
+            if (sos.device == device and sos.dtype == dtype)
+            else sos.to(device=device, dtype=dtype)
+        )
+        if sos_cpu is None:
+            sos_cpu_f64 = (
+                sos.detach().to(dtype=torch.float64, device="cpu") if sos.is_cuda else sos_device
+            )
+        elif sos_cpu.device.type != "cpu":
+            sos_cpu_f64 = sos_cpu.detach().to(dtype=torch.float64, device="cpu")
+        else:
+            sos_cpu_f64 = sos_cpu
+        y_native, new_state = ext.sos_forward(x_native, sos_device, sos_cpu_f64, st, threshold)
+        return _restore_shape(y_native, orig_shape, orig_dtype), new_state
 
-    x_native = x if x.dtype == dtype else x.to(dtype=dtype)
-    sos_device = (
-        sos if (sos.device == device and sos.dtype == dtype) else sos.to(device=device, dtype=dtype)
+    # CPU path: Fluxion stateful planar SOS (AVX2 8x8 + Rayon for f32).
+    sos_src = sos_cpu if (sos_cpu is not None and sos_cpu.device.type == "cpu") else sos
+    sos_mat = (
+        sos_src
+        if (sos_src.device.type == "cpu" and sos_src.dtype == dtype)
+        else sos_src.detach().to(device="cpu", dtype=dtype)
     )
-    sx = (
-        state_x
-        if (state_x.device == device and state_x.dtype == dtype)
-        else state_x.to(device=device, dtype=dtype)
-    )
-    sy = (
-        state_y
-        if (state_y.device == device and state_y.dtype == dtype)
-        else state_y.to(device=device, dtype=dtype)
-    )
+    st_np = None
+    if state is not None:
+        st_cpu = (
+            state
+            if (state.device.type == "cpu" and state.dtype == dtype)
+            else state.to(device="cpu", dtype=dtype)
+        )
+        st_np = _as_cpu_numpy(st_cpu)
 
-    # Use pre-computed CPU copy when available to avoid per-call
-    # CUDA→CPU transfer.  Fall back to computing it here.
-    if sos_cpu is None:
-        sos_cpu = sos.detach().to(dtype=dtype, device="cpu") if sos.is_cuda else sos_device
-    elif sos_cpu.device.type != "cpu" or sos_cpu.dtype != dtype:
-        sos_cpu = sos_cpu.to(dtype=dtype, device="cpu")
-
-    result: tuple[Tensor, Tensor, Tensor] = _ext.sos_forward(
-        x_native,
-        sos_device,
-        sos_cpu,
-        sx,
-        sy,
-        threshold,
+    fn = (
+        _flux.sos_forward_stateful_f64 if dtype == torch.float64 else _flux.sos_forward_stateful_f32
     )
-    return result
+    y_np, st_out_np = fn(_as_cpu_numpy(x_native), _as_cpu_numpy(sos_mat), st_np)
+    return _restore_shape(torch.from_numpy(y_np), orig_shape, orig_dtype), torch.from_numpy(
+        st_out_np
+    )
 
 
 def delay_line_forward(
@@ -244,54 +265,35 @@ def delay_line_forward(
     decay: float,
     mix: float,
 ) -> Tensor:
-    """Dispatch delay line to native kernel (CUDA or CPU).
-
-    Returns the processed tensor.
-
-    """
-    if x.ndim < 1:
-        raise ValueError("Input tensor must have at least 1 dimension.")
+    """Dispatch delay line to native kernel (Fluxion CPU or CUDA)."""
     if delay_samples < 0:
         raise ValueError(f"delay_samples must be non-negative, got {delay_samples}.")
-    if not x.is_floating_point():
-        raise TypeError("Input tensor must use a floating-point dtype.")
+    x_native, orig_shape, orig_dtype, dtype = _normalize_2d(x)
+    if x_native.is_cuda:
+        ext = _require_cuda_ext()
+        result_native: Tensor = ext.delay_line_forward(x_native, delay_samples, decay, mix)
+        return _restore_shape(result_native, orig_shape, orig_dtype)
 
-    original_shape = x.shape
-    if x.ndim == 1:
-        x_2d = x.unsqueeze(0)
-    elif x.ndim == 2:
-        x_2d = x
-    else:
-        x_2d = x.reshape(-1, x.size(-1))
-
-    # Keep native kernels on their supported dtypes.
-    native_dtype = torch.float64 if x_2d.dtype == torch.float64 else torch.float32
-    x_native = x_2d if x_2d.dtype == native_dtype else x_2d.to(dtype=native_dtype)
-
-    result_native: Tensor = _ext.delay_line_forward(x_native, delay_samples, decay, mix)
-    result_2d = result_native if result_native.dtype == x.dtype else result_native.to(dtype=x.dtype)
-
-    if len(original_shape) == 1:
-        return result_2d.squeeze(0)
-    if len(original_shape) == 2:
-        return result_2d
-    return result_2d.reshape(original_shape)
+    fn = _flux.delay_line_forward_f64 if dtype == torch.float64 else _flux.delay_line_forward_f32
+    y_np = fn(_as_cpu_numpy(x_native), int(delay_samples), float(decay), float(mix))
+    return _restore_shape(torch.from_numpy(y_np), orig_shape, orig_dtype)
 
 
-def _cached_state(holder: dict[str, Any] | None, key: str, x_native: Tensor) -> Tensor | None:
-    """Fetch a cached per-channel state tensor compatible with ``x_native``.
-
-    Returns ``None`` (fresh start) when there is no holder, no cached entry, or the
-    cached entry no longer matches the input's channel count / dtype / device —
-    self-healing when the caller's input shape changes between chunks.
-
-    """
+def _cached_state(
+    holder: dict[str, Any] | None,
+    key: str,
+    x_native: Tensor,
+    *,
+    expected_dtype: torch.dtype | None = None,
+) -> Tensor | None:
+    """Fetch a cached per-channel state tensor compatible with ``x_native``."""
     if holder is None:
         return None
     st = holder.get(key)
     if not isinstance(st, torch.Tensor):
         return None
-    if st.size(0) != x_native.size(0) or st.dtype != x_native.dtype or st.device != x_native.device:
+    dtype = x_native.dtype if expected_dtype is None else expected_dtype
+    if st.size(0) != x_native.size(0) or st.dtype != dtype or st.device != x_native.device:
         return None
     return st
 
@@ -308,50 +310,13 @@ def compressor_forward(
     detector: int,
     state: dict[str, Tensor] | None = None,
 ) -> Tensor:
-    """Dispatch the compressor to the native kernel (CUDA or CPU).
-
-    Ballistics coefficients are precomputed by the caller. ``detector`` is 0 (peak)
-    or 1 (rms); ``inv_ratio`` is ``1 / ratio`` (0 for an infinite-ratio limiter, so
-    the kernel never does ``inf`` arithmetic). ``state`` is an optional mutable
-    holder owned by the effect: the kernel's per-channel detector state
-    ``(y1, yL, ms)`` is read from and stored back into it so block-wise streaming
-    is state-continuous across calls. Returns the processed tensor with the input
-    shape and dtype preserved.
-
-    """
-    if x.ndim < 1:
-        raise ValueError("Input tensor must have at least 1 dimension.")
-    if not x.is_floating_point():
-        raise TypeError("Input tensor must use a floating-point dtype.")
-
-    original_shape = x.shape
-    if x.ndim == 1:
-        x_2d = x.unsqueeze(0)
-    elif x.ndim == 2:
-        x_2d = x
-    else:
-        x_2d = x.reshape(-1, x.size(-1))
-
-    # Keep native kernels on their supported dtypes (float16/bfloat16 -> float32).
-    native_dtype = torch.float64 if x_2d.dtype == torch.float64 else torch.float32
-    x_native = x_2d if x_2d.dtype == native_dtype else x_2d.to(dtype=native_dtype)
-
+    """Dispatch the compressor to the native kernel (Fluxion CPU or CUDA)."""
+    x_native, orig_shape, orig_dtype, dtype = _normalize_2d(x)
     st = _cached_state(state, "detector", x_native)
-    result_native: Tensor
-    if st is None:
-        result_native, st_out = _ext.compressor_forward(
-            x_native,
-            threshold_db,
-            inv_ratio,
-            knee_db,
-            makeup_db,
-            attack_coeff,
-            release_coeff,
-            rms_coeff,
-            detector,
-        )
-    else:
-        result_native, st_out = _ext.compressor_forward(
+
+    if x_native.is_cuda:
+        ext = _require_cuda_ext()
+        result_native, st_out = ext.compressor_forward(
             x_native,
             threshold_db,
             inv_ratio,
@@ -363,15 +328,30 @@ def compressor_forward(
             detector,
             st,
         )
+    else:
+        fn = (
+            _flux.compressor_forward_stateful_f64
+            if dtype == torch.float64
+            else _flux.compressor_forward_stateful_f32
+        )
+        y_np, st_np = fn(
+            _as_cpu_numpy(x_native),
+            float(threshold_db),
+            float(inv_ratio),
+            float(knee_db),
+            float(makeup_db),
+            float(attack_coeff),
+            float(release_coeff),
+            float(rms_coeff),
+            int(detector),
+            None if st is None else _as_cpu_numpy(st),
+        )
+        result_native = torch.from_numpy(y_np)
+        st_out = torch.from_numpy(st_np)
+
     if state is not None:
         state["detector"] = st_out
-    result_2d = result_native if result_native.dtype == x.dtype else result_native.to(dtype=x.dtype)
-
-    if len(original_shape) == 1:
-        return result_2d.squeeze(0)
-    if len(original_shape) == 2:
-        return result_2d
-    return result_2d.reshape(original_shape)
+    return _restore_shape(result_native, orig_shape, orig_dtype)
 
 
 def expander_forward(
@@ -386,50 +366,13 @@ def expander_forward(
     detector: int,
     state: dict[str, Tensor] | None = None,
 ) -> Tensor:
-    """Dispatch the downward expander / gate to the native kernel (CUDA or CPU).
-
-    Ballistics coefficients are precomputed by the caller. ``detector`` is 0 (peak)
-    or 1 (rms); ``slope`` is ``ratio - 1`` (a large finite value stands in for an
-    infinite-ratio gate, so the kernel never does ``inf`` arithmetic); ``floor_db`` is
-    the deepest attenuation in dB. ``state`` is an optional mutable holder owned by
-    the effect: the kernel's per-channel detector state ``(y1, yL, ms)`` is read from
-    and stored back into it so block-wise streaming is state-continuous across calls.
-    Returns the processed tensor with the input shape and dtype preserved.
-
-    """
-    if x.ndim < 1:
-        raise ValueError("Input tensor must have at least 1 dimension.")
-    if not x.is_floating_point():
-        raise TypeError("Input tensor must use a floating-point dtype.")
-
-    original_shape = x.shape
-    if x.ndim == 1:
-        x_2d = x.unsqueeze(0)
-    elif x.ndim == 2:
-        x_2d = x
-    else:
-        x_2d = x.reshape(-1, x.size(-1))
-
-    # Keep native kernels on their supported dtypes (float16/bfloat16 -> float32).
-    native_dtype = torch.float64 if x_2d.dtype == torch.float64 else torch.float32
-    x_native = x_2d if x_2d.dtype == native_dtype else x_2d.to(dtype=native_dtype)
-
+    """Dispatch the downward expander / gate to the native kernel (Fluxion CPU or CUDA)."""
+    x_native, orig_shape, orig_dtype, dtype = _normalize_2d(x)
     st = _cached_state(state, "detector", x_native)
-    result_native: Tensor
-    if st is None:
-        result_native, st_out = _ext.expander_forward(
-            x_native,
-            threshold_db,
-            slope,
-            knee_db,
-            floor_db,
-            attack_coeff,
-            release_coeff,
-            rms_coeff,
-            detector,
-        )
-    else:
-        result_native, st_out = _ext.expander_forward(
+
+    if x_native.is_cuda:
+        ext = _require_cuda_ext()
+        result_native, st_out = ext.expander_forward(
             x_native,
             threshold_db,
             slope,
@@ -441,15 +384,30 @@ def expander_forward(
             detector,
             st,
         )
+    else:
+        fn = (
+            _flux.expander_forward_stateful_f64
+            if dtype == torch.float64
+            else _flux.expander_forward_stateful_f32
+        )
+        y_np, st_np = fn(
+            _as_cpu_numpy(x_native),
+            float(threshold_db),
+            float(slope),
+            float(knee_db),
+            float(floor_db),
+            float(attack_coeff),
+            float(release_coeff),
+            float(rms_coeff),
+            int(detector),
+            None if st is None else _as_cpu_numpy(st),
+        )
+        result_native = torch.from_numpy(y_np)
+        st_out = torch.from_numpy(st_np)
+
     if state is not None:
         state["detector"] = st_out
-    result_2d = result_native if result_native.dtype == x.dtype else result_native.to(dtype=x.dtype)
-
-    if len(original_shape) == 1:
-        return result_2d.squeeze(0)
-    if len(original_shape) == 2:
-        return result_2d
-    return result_2d.reshape(original_shape)
+    return _restore_shape(result_native, orig_shape, orig_dtype)
 
 
 def limiter_forward(
@@ -460,66 +418,68 @@ def limiter_forward(
     lookahead_samples: int,
     state: dict[str, Tensor] | None = None,
 ) -> Tensor:
-    """Dispatch the look-ahead brick-wall limiter to the native kernel (CUDA or CPU).
+    """Dispatch the look-ahead brick-wall limiter to the native kernel (Fluxion CPU or CUDA).
 
-    The look-ahead windowed peak ``peak_env[n] = max(|x[n .. n+L]|)`` is computed here
-    with a vectorised forward max-pool (so the gain is reduced *before* a peak arrives);
-    the native kernel then runs only the sequential gain recurrence (attack/release
-    smoothing plus a per-sample brick-wall clamp). ``threshold_lin`` is the linear
-    ceiling, ``lookahead_samples`` is ``L``. ``state`` is an optional mutable holder
-    owned by the effect: the per-channel smoothed gain ``g`` is carried across calls so
-    block-wise streaming has release continuity. The look-ahead window itself does not
-    cross chunk boundaries (the per-sample clamp guarantees the ceiling regardless).
-    Returns the processed tensor with the input shape and dtype preserved.
+    On CPU, the O(T) monotonic-deque look-ahead max runs fused inside Fluxion
+    with zero intermediate tensor allocations. On CUDA, the look-ahead windowed
+    peak is computed with a vectorised forward max-pool.
 
     """
-    if x.ndim < 1:
-        raise ValueError("Input tensor must have at least 1 dimension.")
-    if not x.is_floating_point():
-        raise TypeError("Input tensor must use a floating-point dtype.")
-
-    original_shape = x.shape
-    if x.ndim == 1:
-        x_2d = x.unsqueeze(0)
-    elif x.ndim == 2:
-        x_2d = x
-    else:
-        x_2d = x.reshape(-1, x.size(-1))
-
-    native_dtype = torch.float64 if x_2d.dtype == torch.float64 else torch.float32
-    x_native = x_2d if x_2d.dtype == native_dtype else x_2d.to(dtype=native_dtype)
-
-    # Forward look-ahead windowed peak: max of |x| over [n, n+L]. Zero-pad the tail so the
-    # window shrinks gracefully at the end (zeros never raise the max).
-    abs_x = x_native.abs()
-    lookahead = max(0, int(lookahead_samples))
-    if lookahead > 0:
-        padded = torch.nn.functional.pad(abs_x, (0, lookahead))
-        peak_env = torch.nn.functional.max_pool1d(
-            padded.unsqueeze(0), kernel_size=lookahead + 1, stride=1
-        ).squeeze(0)
-    else:
-        peak_env = abs_x
-
+    x_native, orig_shape, orig_dtype, dtype = _normalize_2d(x)
     st = _cached_state(state, "gain", x_native)
-    result_native: Tensor
-    if st is None:
-        result_native, st_out = _ext.limiter_forward(
-            x_native, peak_env.contiguous(), threshold_lin, attack_coeff, release_coeff
+    lookahead = max(0, int(lookahead_samples))
+
+    if x_native.size(1) == 0 or x_native.size(0) == 0:
+        if state is not None and st is None:
+            state["gain"] = torch.ones(
+                (x_native.size(0), 1), dtype=x_native.dtype, device=x_native.device
+            )
+        return _restore_shape(torch.empty_like(x_native), orig_shape, orig_dtype)
+
+    if x_native.is_cuda:
+        ext = _require_cuda_ext()
+        abs_x = x_native.abs()
+        if lookahead > 0:
+            padded = torch.nn.functional.pad(abs_x, (0, lookahead))
+            peak_env = (
+                torch.nn.functional.max_pool1d(
+                    padded.unsqueeze(0), kernel_size=lookahead + 1, stride=1
+                )
+                .squeeze(0)
+                .contiguous()
+            )
+        else:
+            peak_env = abs_x.contiguous()
+        result_native, st_out = ext.limiter_forward(
+            x_native,
+            peak_env,
+            threshold_lin,
+            attack_coeff,
+            release_coeff,
+            st,
+            lookahead,
         )
     else:
-        result_native, st_out = _ext.limiter_forward(
-            x_native, peak_env.contiguous(), threshold_lin, attack_coeff, release_coeff, st
+        fn = (
+            _flux.limiter_forward_stateful_f64
+            if dtype == torch.float64
+            else _flux.limiter_forward_stateful_f32
         )
+        y_np, st_np = fn(
+            _as_cpu_numpy(x_native),
+            None,
+            float(threshold_lin),
+            float(attack_coeff),
+            float(release_coeff),
+            None if st is None else _as_cpu_numpy(st),
+            lookahead,
+        )
+        result_native = torch.from_numpy(y_np)
+        st_out = torch.from_numpy(st_np)
+
     if state is not None:
         state["gain"] = st_out
-    result_2d = result_native if result_native.dtype == x.dtype else result_native.to(dtype=x.dtype)
-
-    if len(original_shape) == 1:
-        return result_2d.squeeze(0)
-    if len(original_shape) == 2:
-        return result_2d
-    return result_2d.reshape(original_shape)
+    return _restore_shape(result_native, orig_shape, orig_dtype)
 
 
 def reverb_forward(
@@ -533,46 +493,19 @@ def reverb_forward(
     dry: float,
     state: dict[str, Any] | None = None,
 ) -> Tensor:
-    """Dispatch the Freeverb-style reverb to the native kernel (CUDA or CPU).
+    """Dispatch the Freeverb-style reverb to the native kernel (Fluxion CPU or CUDA)."""
+    x_native, orig_shape, orig_dtype, dtype = _normalize_2d(x)
 
-    Eight parallel low-pass-feedback comb filters and four series all-pass diffusers per
-    channel, with comb/all-pass tunings scaled to ``fs``. ``feedback`` and ``damp`` set the
-    decay length and high-frequency damping; ``wet``/``dry`` mix the result. ``state`` is
-    an optional mutable holder owned by the effect: the comb/all-pass delay lines,
-    damping state, and ring positions are carried across calls so block-wise streaming
-    is state-continuous (the reverb tail flows across chunk boundaries). Returns the
-    processed tensor with the input shape and dtype preserved.
-
-    """
-    if x.ndim < 1:
-        raise ValueError("Input tensor must have at least 1 dimension.")
-    if not x.is_floating_point():
-        raise TypeError("Input tensor must use a floating-point dtype.")
-
-    original_shape = x.shape
-    if x.ndim == 1:
-        x_2d = x.unsqueeze(0)
-    elif x.ndim == 2:
-        x_2d = x
-    else:
-        x_2d = x.reshape(-1, x.size(-1))
-
-    native_dtype = torch.float64 if x_2d.dtype == torch.float64 else torch.float32
-    x_native = x_2d if x_2d.dtype == native_dtype else x_2d.to(dtype=native_dtype)
-
-    # Cached delay-line state is only reusable for the same fs (the scratch width is
-    # fs-dependent); a stale-fs cache is dropped here, the C++ TORCH_CHECK backstops.
     scratch = _cached_state(state, "scratch", x_native)
     fstore = _cached_state(state, "fstore", x_native)
-    idx = state.get("idx") if state is not None else None
+    idx = _cached_state(state, "idx", x_native, expected_dtype=torch.int32)
     same_fs = state is not None and state.get("_fs_marker") == int(fs)
-    result_native: Tensor
     if scratch is None or fstore is None or idx is None or not same_fs:
-        result_native, scratch_out, fstore_out, idx_out = _ext.reverb_forward(
-            x_native, int(fs), feedback, damp, input_gain, allpass_fb, wet, dry
-        )
-    else:
-        result_native, scratch_out, fstore_out, idx_out = _ext.reverb_forward(
+        scratch = fstore = idx = None
+
+    if x_native.is_cuda:
+        ext = _require_cuda_ext()
+        result_native, scratch_out, fstore_out, idx_out = ext.reverb_forward(
             x_native,
             int(fs),
             feedback,
@@ -585,15 +518,33 @@ def reverb_forward(
             fstore,
             idx,
         )
+    else:
+        fn = (
+            _flux.reverb_forward_stateful_f64
+            if dtype == torch.float64
+            else _flux.reverb_forward_stateful_f32
+        )
+        y_np, sc_np, fs_np, ix_np = fn(
+            _as_cpu_numpy(x_native),
+            int(fs),
+            float(feedback),
+            float(damp),
+            float(input_gain),
+            float(allpass_fb),
+            float(wet),
+            float(dry),
+            None if scratch is None else _as_cpu_numpy(scratch),
+            None if fstore is None else _as_cpu_numpy(fstore),
+            None if idx is None else _as_cpu_numpy(idx),
+        )
+        result_native = torch.from_numpy(y_np)
+        scratch_out = torch.from_numpy(sc_np)
+        fstore_out = torch.from_numpy(fs_np)
+        idx_out = torch.from_numpy(ix_np)
+
     if state is not None:
         state["scratch"] = scratch_out
         state["fstore"] = fstore_out
         state["idx"] = idx_out
         state["_fs_marker"] = int(fs)
-    result_2d = result_native if result_native.dtype == x.dtype else result_native.to(dtype=x.dtype)
-
-    if len(original_shape) == 1:
-        return result_2d.squeeze(0)
-    if len(original_shape) == 2:
-        return result_2d
-    return result_2d.reshape(original_shape)
+    return _restore_shape(result_native, orig_shape, orig_dtype)

@@ -41,9 +41,21 @@ def _reject_channel_coupled(effect: nn.Module) -> None:
     Per-channel strategies are safe and pass.
 
     """
-    from torchfx.effect import Normalize, PerChannelNormalizationStrategy
+    from torchfx.effect import (
+        Delay,
+        Loudnorm,
+        Normalize,
+        PerChannelNormalizationStrategy,
+        PingPongDelayStrategy,
+    )
 
     for module in effect.modules():
+        if isinstance(module, Loudnorm):
+            raise ValueError(
+                "batch_process cannot apply Loudnorm: integrated LUFS normalization "
+                "measures loudness across all channels and the whole programme, so "
+                "batched signals would leak into each other. Apply Loudnorm per signal."
+            )
         if isinstance(module, Normalize) and not isinstance(
             module.strategy, PerChannelNormalizationStrategy
         ):
@@ -53,6 +65,12 @@ def _reject_channel_coupled(effect: nn.Module) -> None:
                 "aggregates across all channels, so batched signals would leak into "
                 "each other. Use PerChannelNormalizationStrategy or apply the effect "
                 "per signal."
+            )
+        if isinstance(module, Delay) and isinstance(module.strategy, PingPongDelayStrategy):
+            raise ValueError(
+                "batch_process cannot apply Delay with PingPongDelayStrategy: "
+                "ping-pong delay couples stereo channel pairs and cannot run on "
+                "concatenated channel batches."
             )
 
 

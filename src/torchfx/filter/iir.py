@@ -83,111 +83,58 @@ def _sos_cascade_forward(
     x: Tensor,
     sos_canonical: Tensor,
     sos_device_cache: Tensor | None,
-    state_x: Tensor | None,
-    state_y: Tensor | None,
-) -> tuple[Tensor, Tensor, Tensor | None, Tensor | None]:
-    """Shared SOS biquad cascade with state via native C++/CUDA kernels.
+    state: Tensor | None,
+) -> tuple[Tensor, Tensor, Tensor | None]:
+    """Shared DF2T SOS biquad cascade with state via native C++/CUDA kernels.
 
-    Normalizes input to ``[C, T]``, manages device-cached SOS and per-section
-    DF1 state, and dispatches to the native kernel.
-
-    Parameters
-    ----------
-    x : Tensor
-        Input signal of shape ``[T]``, ``[C, T]``, or ``[B, C, T]``.
-    sos_canonical : Tensor
-        Canonical (CPU, float64) SOS matrix ``[K, 6]``.
-    sos_device_cache : Tensor | None
-        Previously cached device-matched SOS, or ``None``.
-    state_x, state_y : Tensor | None
-        Per-section DF1 state ``[K, C, 2]`` or ``None`` for first call.
+    Normalizes input of shape ``[..., T]`` to ``[C, T]``, manages device-cached
+    SOS and per-section DF2T state ``[K, C, 2]``, and dispatches to the native
+    kernel.
 
     Returns
     -------
-    tuple[Tensor, Tensor, Tensor | None, Tensor | None]
-        ``(output, sos_device_cache, state_x, state_y)``
+    tuple[Tensor, Tensor, Tensor | None]
+        ``(output, sos_device_cache, state)``
 
     """
-    from torchfx._ops import biquad_forward, parallel_iir_forward
+    from torchfx._ops import parallel_iir_forward
 
     orig_shape = x.shape
     out_dtype = x.dtype
-    # Native execution dtype follows the input on both CPU and CUDA: float32 in
-    # runs the FP32 kernels, float64 in runs FP64. (Keep in sync with
-    # torchfx._ops._select_native_dtype.)
     native_dtype = torch.float64 if x.dtype == torch.float64 else torch.float32
     device = x.device
 
-    # Normalize to [C, T]
+    # Normalize arbitrary [..., T] to [C, T]
     if x.ndim == 1:
-        x = x.unsqueeze(0)
-    elif x.ndim == 3:
-        B, C, T = x.shape
-        x = x.reshape(B * C, T)
+        x_2d = x.unsqueeze(0)
+    elif x.ndim == 2:
+        x_2d = x
+    else:
+        x_2d = x.reshape(-1, x.shape[-1])
 
-    C, T = x.shape
+    C = x_2d.shape[0]
     num_sections = sos_canonical.shape[0]
 
-    # Use cached device-matched SOS to avoid per-forward .to() calls.
     cache = sos_device_cache
     if cache is None or cache.device != device or cache.dtype != native_dtype:
         cache = sos_canonical.to(device=device, dtype=native_dtype)
     sos = cache
 
-    # Initialize or resize state.
-    if state_x is None or state_y is None or state_x.shape[1] != C or state_y.shape[1] != C:
-        state_x = torch.zeros(num_sections, C, 2, device=device, dtype=native_dtype)
-        state_y = torch.zeros(num_sections, C, 2, device=device, dtype=native_dtype)
-    elif (
-        state_x.device != device
-        or state_y.device != device
-        or state_x.dtype != native_dtype
-        or state_y.dtype != native_dtype
-    ):
-        state_x = state_x.to(device=device, dtype=native_dtype)
-        state_y = state_y.to(device=device, dtype=native_dtype)
+    # Initialize or resize DF2T state [K, C, 2].
+    if state is None or state.shape[0] != num_sections or state.shape[1] != C:
+        state = torch.zeros(num_sections, C, 2, device=device, dtype=native_dtype)
+    elif state.device != device or state.dtype != native_dtype:
+        state = state.to(device=device, dtype=native_dtype)
 
-    assert state_y is not None
+    out, state = parallel_iir_forward(x_2d, sos, state, sos_cpu=sos_canonical)
+    result = out if out.dtype == out_dtype else out.to(dtype=out_dtype)
 
-    # Fast path: for a single SOS section (biquad) on CUDA, use the specialized
-    # kernel which batches 128 channels per thread block — faster than the
-    # general SOS cascade kernel for K=1.
-    if num_sections == 1 and x.is_cuda:
-        # Extract a1/a2 from the canonical CPU SOS to avoid GPU→CPU sync.
-        a1_f64 = float(sos_canonical[0, 4])
-        a2_f64 = float(sos_canonical[0, 5])
-
-        out, state_x_0, state_y_0 = biquad_forward(
-            x,
-            sos_canonical[0, :3],  # b on CPU — avoids a device->host sync in the
-            sos_canonical[0, 3:],  # binding (which would break CUDA-graph capture)
-            state_x[0],
-            state_y[0],
-            a1_f64=a1_f64,
-            a2_f64=a2_f64,
-        )
-        state_x[0] = state_x_0
-        state_y[0] = state_y_0
-        result = out.to(dtype=out_dtype)
-
-        if len(orig_shape) == 1:
-            result = result.squeeze(0)
-        elif len(orig_shape) == 3:
-            result = result.reshape(orig_shape)
-
-        return result, cache, state_x, state_y
-
-    # General SOS cascade via native kernel (CUDA or C++).
-    out, state_x, state_y = parallel_iir_forward(x, sos, state_x, state_y, sos_cpu=sos_canonical)
-    result = out.to(dtype=out_dtype)
-
-    # Restore original shape.
     if len(orig_shape) == 1:
         result = result.squeeze(0)
-    elif len(orig_shape) == 3:
+    elif len(orig_shape) > 2:
         result = result.reshape(orig_shape)
 
-    return result, cache, state_x, state_y
+    return result, cache, state
 
 
 class IIR(AbstractFilter):
@@ -238,9 +185,8 @@ class IIR(AbstractFilter):
         self._sos: Tensor | None = None
         # Cached device-matched copy — avoids per-forward .to() calls.
         self._sos_device_cache: Tensor | None = None
-        # Per-section, per-channel DF1 state: [num_sections, C, 2] for x and y
-        self._state_x: Tensor | None = None
-        self._state_y: Tensor | None = None
+        # Per-section, per-channel DF2T state: [num_sections, C, 2]
+        self._state: Tensor | None = None
         # Sampling rate the cached coefficients were designed for (see forward).
         self._coeff_fs: int | None = None
 
@@ -250,42 +196,56 @@ class IIR(AbstractFilter):
         if self.fs is None:
             raise ValueError(NONE_FS_ERR)
 
-        # Recompute when coefficients are missing, were designed for a
-        # different sampling rate, or a design parameter (cutoff, order, ...)
-        # was mutated after the last design. Without these checks, a reused or
-        # mutated filter would silently apply stale coefficients. When frozen
-        # (FX.freeze) the fs/fingerprint check is skipped — coefficients are
-        # treated as final — but a never-designed filter is still designed once.
+        # Recompute when coefficients are missing, were designed for a different
+        # sampling rate, or a public design parameter was mutated since last design.
         need_recompute = self._sos is None or (
-            not self._frozen
-            and (self.fs != self._coeff_fs or self._design_fingerprint() != self._coeff_fingerprint)
+            not self._frozen and (self.fs != self._coeff_fs or self._params_dirty)
         )
         if need_recompute:
             self.compute_coefficients()
             self._coeff_fs = self.fs
-            self._coeff_fingerprint = self._design_fingerprint()
+            self._params_dirty = False
             self._sos_device_cache = None  # invalidate after recomputation
-            # Coefficients changed: accumulated DF1 state no longer matches.
-            self._state_x = None
-            self._state_y = None
+            self._state = None
 
         assert self._sos is not None
-        result, self._sos_device_cache, self._state_x, self._state_y = _sos_cascade_forward(
-            x, self._sos, self._sos_device_cache, self._state_x, self._state_y
+        result, self._sos_device_cache, self._state = _sos_cascade_forward(
+            x, self._sos, self._sos_device_cache, self._state
         )
         return result
 
     def reset_state(self) -> None:
-        """Reset filter state for chunk-to-chunk continuity.
+        """Reset DF2T filter state for chunk-to-chunk continuity.
 
-        Call this when switching audio sources, seeking in a file, or after changing
-        filter coefficients.
+        Preserves designed SOS coefficients so clearing state between files or
+        chunks does not trigger a redundant filter redesign.
 
         """
-        self._state_x = None
-        self._state_y = None
-        self._sos = None
-        self._sos_device_cache = None
+        self._state = None
+
+    def certify(self) -> tuple[str, float]:
+        """Certify pole stability via Fluxion's Jury stability checker.
+
+        Returns ``(verdict, margin)`` where ``verdict`` is e.g.
+        ``"certified-stable"``, ``"marginally-stable"``, or ``"unstable"``,
+        and ``margin`` is the minimum pole distance from the unit circle.
+
+        """
+        if self._sos is None or (
+            not self._frozen and (self.fs != self._coeff_fs or self._params_dirty)
+        ):
+            if self.fs is None:
+                raise ValueError(NONE_FS_ERR)
+            self.compute_coefficients()
+            self._coeff_fs = self.fs
+            self._params_dirty = False
+        assert self._sos is not None
+        import fluxion
+
+        verdict, margin = fluxion.certify_sos(
+            self._sos.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        )
+        return str(verdict), float(margin)
 
 
 class Butterworth(IIR):

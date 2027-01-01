@@ -57,18 +57,22 @@ def watch_cmd(
       torchfx watch ./raw/ ./processed/ --preset vocal-cleanup --recursive
 
     """
+    import threading
+
     from rich.console import Console
 
+    from torchfx.cli.app import get_state
     from torchfx.effect import FX
 
     console = Console()
+    device = str(get_state().get("device", "cpu"))
 
     # ── Resolve effects ────────────────────────────────────────
     effects: list[FX] = []
 
     if preset:
-        from cli.commands.preset import _preset_path
-        from cli.parsing import load_effects_from_config
+        from torchfx.cli.commands.preset import _preset_path
+        from torchfx.cli.parsing import load_effects_from_config
 
         pp = _preset_path(preset)
         if not pp.exists():
@@ -77,12 +81,12 @@ def watch_cmd(
         effects.extend(load_effects_from_config(pp))
 
     if config:
-        from cli.parsing import load_effects_from_config as load_cfg
+        from torchfx.cli.parsing import load_effects_from_config as load_cfg
 
         effects.extend(load_cfg(config))
 
     if effect:
-        from cli.parsing import parse_effect_list
+        from torchfx.cli.parsing import parse_effect_list
 
         effects.extend(parse_effect_list(effect))
 
@@ -91,27 +95,46 @@ def watch_cmd(
         raise typer.Exit(code=1)
 
     # ── Directories ────────────────────────────────────────────
-    src = Path(input_dir)
-    dst = Path(output_dir)
+    src = Path(input_dir).resolve()
+    dst = Path(output_dir).resolve()
     if not src.is_dir():
         typer.echo(f"Error: not a directory: {src}", err=True)
         raise typer.Exit(code=1)
     dst.mkdir(parents=True, exist_ok=True)
 
+    process_lock = threading.Lock()
+    last_processed: dict[Path, float] = {}
+    debounce_s = 0.25
+
     # ── Process helper ─────────────────────────────────────────
     def _process(path: Path) -> None:
-        if path.suffix.lower() not in _AUDIO_EXTENSIONS:
+        resolved = path.resolve()
+        if resolved.suffix.lower() not in _AUDIO_EXTENSIONS:
             return
-        out_path = dst / path.relative_to(src)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
+        # Guard against infinite recursion when output_dir is inside input_dir
         try:
-            from torchfx.realtime import StreamProcessor
+            resolved.relative_to(dst)
+            return
+        except ValueError:
+            pass
 
-            processor = StreamProcessor(effects=list(effects))
-            processor.process_file(path, out_path)
-            console.print(f"  [green]✓[/green] {path.name} → {out_path}")
-        except Exception as exc:
-            console.print(f"  [red]✗[/red] {path.name}: {exc}")
+        now = time.monotonic()
+        with process_lock:
+            prev = last_processed.get(resolved, 0.0)
+            if now - prev < debounce_s:
+                return
+            last_processed[resolved] = now
+
+            out_path = dst / resolved.relative_to(src)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                from torchfx.realtime import StreamProcessor
+
+                processor = StreamProcessor(effects=list(effects), device=device)
+                processor.process_file(resolved, out_path)
+                console.print(f"  [green]✓[/green] {resolved.name} → {out_path}")
+            except Exception as exc:
+                console.print(f"  [red]✗[/red] {resolved.name}: {exc}")
 
     # ── Process existing files ─────────────────────────────────
     if existing:

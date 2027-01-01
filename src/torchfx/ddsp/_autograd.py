@@ -24,14 +24,8 @@ from typing import Any
 
 import torch
 from torch import Tensor
-from torch.nn.functional import pad
 
 from torchfx._ops import biquad_forward
-
-
-def _shift(s: Tensor, k: int) -> Tensor:
-    """Return ``s[n - k]`` (causal shift, zero-padded at the front)."""
-    return pad(s, (k, 0))[..., : s.shape[-1]]
 
 
 class BiquadFunction(torch.autograd.Function):
@@ -49,33 +43,69 @@ class BiquadFunction(torch.autograd.Function):
         # dispatchers in torchfx._ops.
         x2 = x.reshape(-1, x.shape[-1])
         with torch.no_grad():
-            y2, _, _ = biquad_forward(x2, b, a, None, None)
+            y2, _ = biquad_forward(x2, b, a, None)
         ctx.save_for_backward(x2, y2, b, a)
         ctx.x_shape = x.shape
         return y2.reshape(x.shape)
 
     @staticmethod
-    def backward(ctx: Any, grad_y: Tensor) -> tuple[Tensor, Tensor, Tensor]:
+    def backward(ctx: Any, grad_y: Tensor) -> tuple[Tensor | None, Tensor | None, Tensor | None]:
+        need_x, need_b, need_a = ctx.needs_input_grad
+        if not (need_x or need_b or need_a):
+            return None, None, None
+
         x2, y2, b, a = ctx.saved_tensors
         gy2 = grad_y.reshape(-1, grad_y.shape[-1])
-        ones = torch.tensor([1.0, 0.0, 0.0], dtype=b.dtype, device=b.device)
+        T = gy2.shape[-1]
+        ones = torch.tensor([1.0, 0.0, 0.0], dtype=torch.float64, device="cpu")
         with torch.no_grad():
-            mu, _, _ = biquad_forward(gy2.flip(-1), ones, a, None, None)  # all-pole adjoint
+            mu, _ = biquad_forward(gy2.flip(-1), ones, a, None)  # all-pole adjoint
             mu = mu.flip(-1)
-            gx, _, _ = biquad_forward(mu.flip(-1), b, ones, None, None)  # FIR adjoint -> grad_x
-            gx = gx.flip(-1)
 
-        grad_b = torch.stack([(mu * _shift(x2, j)).sum() for j in range(3)]).to(b.dtype)
-        zero = torch.zeros((), dtype=a.dtype, device=a.device)
-        grad_a = torch.stack(
-            [
-                zero,  # a0 has no effect on the kernel output
-                -(mu * _shift(y2, 1)).sum().to(a.dtype),
-                -(mu * _shift(y2, 2)).sum().to(a.dtype),
-            ]
-        )
-        grad_x = gx.reshape(ctx.x_shape)
-        return grad_x.to(x2.dtype), grad_b, grad_a
+        grad_x: Tensor | None = None
+        if need_x:
+            # Anti-causal 3-tap FIR adjoint directly on mu (avoids 2 flips + native call):
+            # grad_x[n] = b0 * mu[n] + b1 * mu[n+1] + b2 * mu[n+2]
+            b_x = b.to(dtype=mu.dtype, device=mu.device)
+            gx = mu * b_x[0]
+            if T > 1:
+                gx[..., :-1].add_(mu[..., 1:] * b_x[1])
+            if T > 2:
+                gx[..., :-2].add_(mu[..., 2:] * b_x[2])
+            grad_x = gx.reshape(ctx.x_shape).to(x2.dtype)
+
+        grad_b: Tensor | None = None
+        if need_b:
+            zero_b = torch.zeros((), dtype=b.dtype, device=b.device)
+            gb0 = (mu * x2).sum().to(dtype=b.dtype, device=b.device)
+            gb1 = (
+                (mu[..., 1:] * x2[..., :-1]).sum().to(dtype=b.dtype, device=b.device)
+                if T > 1
+                else zero_b
+            )
+            gb2 = (
+                (mu[..., 2:] * x2[..., :-2]).sum().to(dtype=b.dtype, device=b.device)
+                if T > 2
+                else zero_b
+            )
+            grad_b = torch.stack([gb0, gb1, gb2])
+
+        grad_a: Tensor | None = None
+        if need_a:
+            zero_a = torch.zeros((), dtype=a.dtype, device=a.device)
+            ga1 = (
+                -(mu[..., 1:] * y2[..., :-1]).sum().to(dtype=a.dtype, device=a.device)
+                if T > 1
+                else zero_a
+            )
+            ga2 = (
+                -(mu[..., 2:] * y2[..., :-2]).sum().to(dtype=a.dtype, device=a.device)
+                if T > 2
+                else zero_a
+            )
+            grad_a = torch.stack([zero_a, ga1, ga2])
+
+        return grad_x, grad_b, grad_a
 
 
 def differentiable_sos_cascade(x: Tensor, sos: Tensor) -> Tensor:

@@ -15,37 +15,42 @@ permissions:
   contents: read
 
 jobs:
-  build-wheels:
-    name: Wheels (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # ubuntu-latest  -> manylinux x86_64
-        # macos-15       -> macOS arm64 (Apple Silicon). PyTorch dropped
-        #                   x86_64 macOS wheels after 2.2.2, and torchfx
-        #                   requires torch>=2.6, so Intel Mac is no longer
-        #                   a supported runtime — arm64-only here.
-        # windows-latest -> Windows x86_64
-        os: [ubuntu-latest, macos-15, windows-latest]
-
-    env:
-      # Resolve `torch` from the CPU index in cibuildwheel's build and test
-      # environments. Forwarded into the manylinux container via
-      # `environment-pass` in pyproject.toml.
-      PIP_INDEX_URL: https://download.pytorch.org/whl/cpu
-      PIP_EXTRA_INDEX_URL: https://pypi.org/simple
+  # CPU wheels are pure Python (`py3-none-any`) — native CPU DSP kernels are
+  # provided by the pre-built `fluxion-dsp` abi3 wheel, so CPU installs have
+  # zero libtorch ABI coupling.
+  build-wheel:
+    name: Pure-Python CPU wheel
+    runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Build wheels
-        uses: pypa/cibuildwheel@v3.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: pip install build scikit-build-core setuptools
+
+      - name: Build pure-Python wheel
+        env:
+          TORCHFX_NO_CUDA: "1"
+        run: |
+          python -m build --wheel --no-isolation --skip-dependency-check --config-setting=wheel.platlib=false
+          python -c '
+          import glob, zipfile
+          wheels = glob.glob("dist/*-py3-none-any.whl")
+          assert len(wheels) == 1, f"Expected 1 py3-none-any wheel, got {wheels}"
+          with zipfile.ZipFile(wheels[0]) as z:
+              libs = [n for n in z.namelist() if n.endswith((".so", ".pyd", ".dll"))]
+              assert not libs, f"Unexpected compiled libs in CPU wheel: {libs}"
+          print("Verified pure-Python wheel:", wheels[0])
+          '
 
       - uses: actions/upload-artifact@v4
         with:
-          name: wheels-${{ matrix.os }}
-          path: ./wheelhouse/*.whl
+          name: wheels-pure
+          path: dist/*.whl
 
   build-sdist:
     name: Source distribution
@@ -69,17 +74,42 @@ jobs:
           name: sdist
           path: dist/*.tar.gz
 
+  smoke-test:
+    name: Smoke test (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    needs: [build-wheel]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+        python-version: ["3.10", "3.12", "3.14"]
+
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-pure
+          path: dist
+
+      - name: Install wheel and smoke test
+        shell: bash
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install dist/*.whl
+          python -c "import torch, torchfx; assert torchfx.is_native_available(); assert not torchfx.is_cuda_extension_available(); y = torchfx.filter.LoButterworth(1000, order=4, fs=48000)(torch.randn(2, 256)); assert y.shape == (2, 256)"
+
   publish:
     name: Publish to PyPI
-    needs: [build-wheels, build-sdist]
+    needs: [build-wheel, build-sdist, smoke-test]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
 
     # PyPI trusted publishing: configure the publisher on PyPI to expect
-    # this exact (repo, workflow, environment) tuple. The `pypi`
-    # environment lives in the repo settings under
-    # Settings -> Environments; protection rules (required reviewers,
-    # branch/tag filters) can be added there without changing this file.
+    # this exact (repo, workflow, environment) tuple.
     environment:
       name: pypi
       url: https://pypi.org/project/torchfx/
@@ -90,7 +120,12 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          name: wheels-pure
           path: dist
-          merge-multiple: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: sdist
+          path: dist
 
       - uses: pypa/gh-action-pypi-publish@release/v1

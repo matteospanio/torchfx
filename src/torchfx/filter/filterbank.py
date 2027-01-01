@@ -37,7 +37,7 @@ from __future__ import annotations
 import math
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 from typing_extensions import override
 
 from torchfx.filter.__base import AbstractFilter
@@ -106,8 +106,12 @@ class LogFilterBank(AbstractFilter):
         fs: int | None = None,
     ) -> None:
         super().__init__()
-        assert n_bands >= 2, "n_bands must be >= 2"
-        assert 0 < f_min < f_max, "f_min must be positive and less than f_max"
+        if n_bands < 2:
+            raise ValueError(f"n_bands must be >= 2, got {n_bands}.")
+        if not (0 < f_min < f_max):
+            raise ValueError(f"Require 0 < f_min < f_max, got f_min={f_min}, f_max={f_max}.")
+        if q <= 0:
+            raise ValueError(f"q must be positive, got {q}.")
 
         self.n_bands = n_bands
         self.f_min = f_min
@@ -122,8 +126,11 @@ class LogFilterBank(AbstractFilter):
             f_min * (2.0 ** (k * octaves / (n_bands - 1))) for k in range(n_bands)
         ]
 
-        # Create bandpass filters
-        self.filters = [BiquadBPF(cutoff=freq, q=q, fs=fs) for freq in self._center_freqs]
+        # Register bandpass filters as nn.ModuleList so .modules(), freeze(), and
+        # apply_fs() reach every band.
+        self.filters = nn.ModuleList(
+            [BiquadBPF(cutoff=freq, q=q, fs=fs) for freq in self._center_freqs]
+        )
 
         # Coefficients are computed lazily per-filter
         self.a: Tensor | None = None
@@ -138,7 +145,7 @@ class LogFilterBank(AbstractFilter):
         self._fs = value
         if value is not None:
             for f in self.filters:
-                f.fs = value
+                f.fs = value  # type: ignore[assignment]
 
     @property
     def center_frequencies(self) -> list[float]:
@@ -149,10 +156,17 @@ class LogFilterBank(AbstractFilter):
     def compute_coefficients(self) -> None:
         """Compute coefficients for all bandpass filters."""
         for f in self.filters:
-            f.compute_coefficients()
+            f.compute_coefficients()  # type: ignore[operator]
         # Mark as computed
         self.a = torch.tensor([1.0])
         self.b = torch.tensor([1.0])
+
+    def reset_state(self) -> None:
+        """Clear accumulated DF2T state on all band filters."""
+        for f in self.filters:
+            reset = getattr(f, "reset_state", None)
+            if callable(reset):
+                reset()
 
     @override
     @torch.no_grad()

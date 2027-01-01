@@ -270,7 +270,7 @@ class Wave:
             )
         wave._ys = ys
         wave.fs = fs
-        wave._Wave__device = device  # type: ignore[attr-defined]
+        wave._Wave__device = torch.device(device)  # type: ignore[attr-defined]
         wave.metadata = dict(metadata)
         wave._pipeline = pipeline
         return wave
@@ -345,9 +345,9 @@ class Wave:
         save : Method that automatically moves to CPU before saving
 
         """
-        self.__device = device
+        self.__device = torch.device(device)
         self._materialize()
-        self._ys = self._ys.to(device)
+        self._ys = self._ys.to(self.__device)
         return self
 
     def transform(self, func: Callable[..., Tensor], *args, **kwargs) -> "Wave":  # type: ignore
@@ -425,6 +425,38 @@ class Wave:
             transformed,
             self.fs,
             device=transformed.device,
+            metadata=self.metadata,
+        )
+
+    def resample(self, target_fs: int) -> "Wave":
+        """Resample this wave to ``target_fs`` Hz using Fluxion's polyphase resampler.
+
+        Returns a new :class:`Wave` on the original device and dtype with
+        ``fs == target_fs``. No-op clone when ``target_fs == self.fs``.
+
+        """
+        from torchfx.validation import validate_sample_rate
+
+        validate_sample_rate(target_fs)
+        self._materialize()
+        if target_fs == self.fs:
+            return Wave(
+                self._ys.clone(),
+                self.fs,
+                device=self._ys.device,
+                metadata=self.metadata,
+            )
+        import fluxion
+
+        orig_device = self._ys.device
+        orig_dtype = self._ys.dtype
+        src_np = self._ys.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        out_np = fluxion.ensure_fs(src_np, int(self.fs), int(target_fs))
+        out_t = torch.from_numpy(out_np).to(device=orig_device, dtype=orig_dtype)
+        return Wave(
+            out_t,
+            int(target_fs),
+            device=orig_device,
             metadata=self.metadata,
         )
 
@@ -566,14 +598,14 @@ class Wave:
         # Create parent directories if they don't exist
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        # Move tensor to CPU for saving
-        audio_data = self.ys.cpu()
+        # Move tensor to CPU (and detach in case grad is attached) for saving
+        audio_data = self.ys.detach().cpu()
 
         # Determine format from extension if not provided
         if format is None:
             ext = output_path.suffix.lower()
             format_map = {".wav": "WAV", ".flac": "FLAC", ".ogg": "OGG"}
-            format = format_map.get(ext, "WAV")  # noqa: A001
+            format = format_map.get(ext)  # noqa: A001 — let soundfile infer other formats
 
         # Map encoding/bits_per_sample to soundfile subtype
         subtype: str | None = None
@@ -708,9 +740,17 @@ class Wave:
 
         apply_fs(f, self.fs)
 
-        # Flatten Sequential into individual steps so consecutive IIR filters
-        # are visible for fusion at materialization time.
-        new_steps = list(f.children()) if isinstance(f, nn.Sequential) else [f]
+        # Recursively flatten nested nn.Sequential into individual steps so
+        # consecutive IIR/biquad/SOS filters are visible for fusion.
+        def _flatten_seq(mod: nn.Module) -> list[nn.Module]:
+            if isinstance(mod, nn.Sequential):
+                out: list[nn.Module] = []
+                for child in mod.children():
+                    out.extend(_flatten_seq(child))
+                return out
+            return [mod]
+
+        new_steps = _flatten_seq(f)
 
         return Wave._deferred(
             self._ys,

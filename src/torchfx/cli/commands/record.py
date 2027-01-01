@@ -7,6 +7,7 @@ Requires the optional ``sounddevice`` package (install group ``realtime``).
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import typer
 
@@ -53,6 +54,7 @@ def record_cmd(
       torchfx record out.wav -t 10 -e normalize -e "reverb:room_size=0.3"
 
     """
+    import numpy as np
     import torch
 
     from torchfx.realtime._compat import get_sounddevice
@@ -61,25 +63,35 @@ def record_cmd(
     sd = get_sounddevice()
 
     total_frames = int(duration * sample_rate)
+    blocksize = 4096
 
     typer.echo(
         f"● Recording {duration:.1f}s  "
         f"({channels} ch, {sample_rate} Hz) — press Ctrl-C to stop early."
     )
 
+    chunks: list[np.ndarray[Any, Any]] = []
+    captured = 0
     try:
-        audio = sd.rec(
-            frames=total_frames,
+        with sd.InputStream(
             samplerate=sample_rate,
             channels=channels,
             dtype="float32",
             device=device_id,
-        )
-        sd.wait()
+            blocksize=blocksize,
+        ) as stream:
+            while captured < total_frames:
+                to_read = min(blocksize, total_frames - captured)
+                data, _overflowed = stream.read(to_read)
+                chunks.append(np.asarray(data, dtype=np.float32).copy())
+                captured += len(data)
     except KeyboardInterrupt:
-        sd.stop()
         typer.echo("\n⏹ Recording stopped early.")
-        audio = sd.rec(0)
+
+    if not chunks:
+        audio = np.zeros((0, channels), dtype=np.float32)
+    else:
+        audio = np.concatenate(chunks, axis=0)
 
     # Convert (samples, channels) → (channels, samples)
     tensor = torch.from_numpy(audio.T.copy())
@@ -87,7 +99,7 @@ def record_cmd(
 
     # Apply optional post-processing effects
     if effect:
-        from cli.parsing import parse_effect_list
+        from torchfx.cli.parsing import parse_effect_list
 
         for fx in parse_effect_list(effect):
             wave = wave | fx

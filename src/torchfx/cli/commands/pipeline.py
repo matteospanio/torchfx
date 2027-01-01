@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, cast
 
 import typer
 
-from cli.parsing import parse_pipeline
+from torchfx.cli.parsing import parse_pipeline
 
 if TYPE_CHECKING:
     from torchfx.effect import FX
@@ -36,7 +36,7 @@ def pipe_cmd(
       torchfx pipe in.wav out.wav lowpass --cutoff 800 reverb --mix 0.4
 
     """
-    from cli.app import get_state
+    from torchfx.cli.app import get_state
     from torchfx.realtime import StreamProcessor
 
     device = str(get_state().get("device", "cpu"))

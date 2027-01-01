@@ -512,10 +512,16 @@ class FIR(AbstractFilter):
             raise ValueError(f"conv_mode must be 'fft', 'direct', or 'auto', got {conv_mode!r}")
         self._conv_mode = conv_mode
         # Flip the kernel for causal convolution (like lfilter).
-        # Use as_tensor + clone to handle both array-likes and tensor inputs without warning.
-        b_tensor = torch.as_tensor(b, dtype=torch.float32).clone().flip(0)
+        # Store canonical float64 taps so float64 inputs retain full precision.
+        b_tensor = torch.as_tensor(b, dtype=torch.float64).clone().flip(0)
         self.a = [1.0]  # FIR filter denominator is always 1
         self.register_buffer("kernel", b_tensor[None, None, :])  # [1, 1, K]
+        self._cached_kernel: tuple[torch.device, torch.dtype, Tensor] | None = None
+        self._kernel_z_cache: dict[tuple[int, torch.device, torch.dtype], Tensor] = {}
+
+    def _invalidate_kernel_cache(self) -> None:
+        self._cached_kernel = None
+        self._kernel_z_cache.clear()
 
     @override
     def compute_coefficients(self) -> None:
@@ -528,7 +534,13 @@ class FIR(AbstractFilter):
     def forward(self, x: Tensor) -> Tensor:
         dtype = x.dtype
         device = x.device
-        kernel = self.kernel.to(dtype=dtype, device=device)
+        cached = self._cached_kernel
+        if cached is not None and cached[0] == device and cached[1] == dtype:
+            kernel = cached[2]
+        else:
+            assert isinstance(self.kernel, Tensor)
+            kernel = self.kernel.to(dtype=dtype, device=device)
+            self._cached_kernel = (device, dtype, kernel)
         assert isinstance(kernel, Tensor)
 
         original_shape = x.shape
@@ -547,12 +559,14 @@ class FIR(AbstractFilter):
             raise ValueError("Input must be of shape [T], [C, T], or [B, C, T]")
 
         BATCHES, CHANNELS, TIME = x.shape
-        pad = int(kernel.shape[-1] - 1)
+        kernel_size = int(kernel.shape[-1])
+        pad = kernel_size - 1
 
-        if self._conv_mode in ("fft", "auto"):
+        use_fft = self._conv_mode == "fft" or (self._conv_mode == "auto" and kernel_size >= 64)
+        if use_fft:
             from torchfx.filter._fftconv import fft_conv1d
 
-            y = fft_conv1d(x, kernel, padding=(pad, 0))
+            y = fft_conv1d(x, kernel, padding=(pad, 0), kernel_z_cache=self._kernel_z_cache)
         else:
             # Direct conv1d path
             kernel_exp = kernel.expand(CHANNELS, 1, -1)  # [C, 1, K]
@@ -1019,8 +1033,11 @@ class DesignableFIR(FIR):
             window=self.window,
         )
         assert self.b is not None, "Filter coefficients (b) must be computed."
-        self.kernel = torch.as_tensor(self.b, dtype=torch.float32).clone().flip(0)[None, None, :]
+        self.kernel = torch.as_tensor(self.b, dtype=torch.float64).clone().flip(0)[None, None, :]
+        self._invalidate_kernel_cache()
         self._coeff_fs = self.fs
+        self._coeff_fingerprint = self._design_fingerprint()
+        self._params_dirty = False
 
     @override
     @torch.no_grad()
@@ -1031,14 +1048,14 @@ class DesignableFIR(FIR):
                 "explicitly or use the filter in a Wave pipeline (wave | filter)."
             )
 
-        # Redesign when coefficients are missing, were designed for a different
-        # sampling rate, or a design parameter (cutoff, num_taps, window, ...)
-        # was mutated after the last design — same contract as IIR.forward /
-        # Biquad.forward.
-        if (
-            self.b is None
-            or self.fs != self._coeff_fs
-            or self._design_fingerprint() != self._coeff_fingerprint
+        # Redesign when coefficients are missing, or (unless frozen) when fs or
+        # any design parameter was mutated after the last design.
+        if self.b is None or (
+            not self._frozen
+            and (
+                self.fs != self._coeff_fs
+                or (self._params_dirty and self._design_fingerprint() != self._coeff_fingerprint)
+            )
         ):
             self.compute_coefficients()
 

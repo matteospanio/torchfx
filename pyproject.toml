@@ -1,6 +1,6 @@
 [project]
 name = "torchfx"
-version = "0.9.0"
+version = "0.10.0"
 description = "A GPU accelerated library for audio DSP based on PyTorch"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -10,6 +10,7 @@ authors = [
 requires-python = ">=3.10"
 dependencies = [
     "annotated-types>=0.7.0",
+    "fluxion-dsp>=0.4.0",
     "numpy>=2.2.4",
     "soundfile>=0.13.1",
     "torch>=2.6.0",
@@ -37,8 +38,28 @@ classifiers = [
     "Typing :: Typed",
 ]
 
+[project.optional-dependencies]
+cli = [
+    "prompt-toolkit>=3.0",
+    "rich>=13.0",
+    "tomli>=2.0; python_version < '3.11'",
+    "typer>=0.16.0",
+    "watchdog>=4.0",
+]
+realtime = [
+    "sounddevice>=0.4.6",
+]
+all = [
+    "prompt-toolkit>=3.0",
+    "rich>=13.0",
+    "sounddevice>=0.4.6",
+    "tomli>=2.0; python_version < '3.11'",
+    "typer>=0.16.0",
+    "watchdog>=4.0",
+]
+
 [project.scripts]
-torchfx = "cli.__main__:main"
+torchfx = "torchfx.cli.__main__:main"
 
 [project.urls]
 Repository = "https://github.com/matteospanio/torchfx"
@@ -64,7 +85,6 @@ mypy_path = "src"
 [[tool.mypy.overrides]]
 module = [
   "torchfx.*",
-  "cli.*",
 ]
 ignore_missing_imports = true
 
@@ -108,10 +128,12 @@ branch = true
 # is 88%. Ratchet this up as further phases land; never drop below without
 # review.
 fail_under = 87
-# Skip files that are unreachable on a CPU-only workstation. Cluster runs
-# exercise these via the sounddevice backend and CUDA kernels.
+# Skip files that are unreachable on a CPU-only workstation (sounddevice,
+# CUDA graphs) and the optional CLI extra (previously top-level `src/cli`).
 omit = [
     "src/torchfx/realtime/sounddevice_backend.py",
+    "src/torchfx/realtime/cuda_graph.py",
+    "src/torchfx/cli/*",
 ]
 
 [tool.pytest.ini_options]
@@ -136,7 +158,7 @@ requires = ["scikit-build-core>=0.10", "setuptools", "torch>=2.6.0"]
 build-backend = "scikit_build_core.build"
 
 [tool.scikit-build]
-wheel.packages = ["src/torchfx", "src/cli"]
+wheel.packages = ["src/torchfx"]
 cmake.build-type = "Release"
 
 # Build the extension against the *locked* torch, not the newest one on PyPI:

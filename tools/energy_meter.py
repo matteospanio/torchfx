@@ -44,9 +44,10 @@ Notes
 -----
 
 * RAPL counters wrap around (32- or 64-bit, ranging from ~60 s to ~250
-  years between wraps depending on the CPU). For the time scales of an
-  IS²-style benchmark we assume no wrap; ``--detect-wrap`` rejects any
-  measurement where the end counter is less than the start.
+  years between wraps depending on the CPU). When a single wrap occurs
+  during a measurement window, ``max_energy_range_uj`` is added to recover
+  the exact delta (or the domain is skipped with a note if the wrap range
+  is unavailable).
 * ``nvidia-smi`` is launched as a single long-running subprocess (one
   ``nvidia-smi -lms 100 ...``) rather than per-sample. This avoids the
   ~30 ms startup cost of ``nvidia-smi`` per sample and keeps the
@@ -277,7 +278,7 @@ class EnergyMeter:
 
     def __init__(self, gpu_hz: float = 10.0, gpu_index: int = 0):
         self._domains = _find_rapl_domains()
-        self._rapl_start: dict[Path, int] = {}
+        self._rapl_start: dict[Path, int | None] = {}
         self._t_start_ns: int = 0
         self._t_end_ns: int = 0
         self._gpu = _GpuSampler(hz=gpu_hz, gpu_index=gpu_index)
@@ -292,7 +293,7 @@ class EnergyMeter:
         return self._gpu.available
 
     def __enter__(self) -> EnergyMeter:
-        self._rapl_start = {d: _read_rapl(d) or 0 for d in self._domains}
+        self._rapl_start = {d: _read_rapl(d) for d in self._domains}
         self._t_start_ns = time.monotonic_ns()
         self._gpu.start()
         return self
@@ -308,11 +309,14 @@ class EnergyMeter:
         notes: list[str] = []
         cpu_joules = 0.0
         for d in self._domains:
+            start = self._rapl_start.get(d)
+            if start is None:
+                notes.append(f"RAPL start read failed for {d.name}")
+                continue
             end = _read_rapl(d)
             if end is None:
-                notes.append(f"RAPL read failed for {d.name}")
+                notes.append(f"RAPL end read failed for {d.name}")
                 continue
-            start = self._rapl_start.get(d, 0)
             delta = end - start
             if delta < 0:
                 # Wrap-around. Use max_energy_range_uj to correct.

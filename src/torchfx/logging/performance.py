@@ -11,7 +11,7 @@ from __future__ import annotations
 import functools
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any, TypeVar
 
@@ -26,7 +26,8 @@ def log_performance(
     operation_name: str,
     level: int = logging.INFO,
     logger: logging.Logger | None = None,
-) -> Any:
+    sync_cuda: bool = False,
+) -> Iterator[dict[str, Any]]:
     """Context manager for logging the execution time of a code block.
 
     Parameters
@@ -72,10 +73,20 @@ def log_performance(
     log = logger or _perf_logger
     timing_info: dict[str, Any] = {"operation_name": operation_name}
 
+    if sync_cuda:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
     start_time = time.perf_counter()
     try:
         yield timing_info
     finally:
+        if sync_cuda:
+            import torch
+
+            if torch.cuda.is_available():
+                torch.cuda.synchronize()
         elapsed = time.perf_counter() - start_time
         timing_info["elapsed_seconds"] = elapsed
         log.log(level, "%s completed in %.3fs", operation_name, elapsed)

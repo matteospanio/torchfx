@@ -107,7 +107,7 @@ jobs:
         run: pip install uv
 
       - name: Check formatting with Black
-        run: uvx black --check src tests
+        run: uvx black==25.1.0 --check src tests
 
   ruff:
     name: Ruff (Python ${{ matrix.python-version }})
@@ -133,8 +133,8 @@ jobs:
 
       - name: Lint with Ruff
         run: |
-          uvx ruff check src
-          uvx ruff format --check src tests
+          uvx ruff==0.12.1 check src
+          uvx ruff==0.12.1 format --check src tests
 
   tests:
     name: Tests (Python ${{ matrix.python-version }})

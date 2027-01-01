@@ -39,7 +39,25 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from torchfx.effect import FX, Delay, Gain, Normalize, Reverb
+from torchfx.effect import (
+    FX,
+    Chorus,
+    Compressor,
+    Delay,
+    Expander,
+    Flanger,
+    Gain,
+    Gate,
+    Limiter,
+    Loudnorm,
+    Normalize,
+    Overdrive,
+    Phaser,
+    PitchShift,
+    Reverb,
+    TimeStretch,
+    Tremolo,
+)
 
 if TYPE_CHECKING:
     from torchfx.chain import FilterChain
@@ -51,6 +69,7 @@ from torchfx.filter.biquad import (
     BiquadLPF,
     BiquadNotch,
 )
+from torchfx.filter.fir import DesignableFIR
 from torchfx.filter.iir import (
     AllPass,
     Butterworth,
@@ -61,11 +80,14 @@ from torchfx.filter.iir import (
     HiChebyshev1,
     HiChebyshev2,
     HiElliptic,
+    HiLinkwitzRiley,
     HiShelving,
+    LinkwitzRiley,
     LoButterworth,
     LoChebyshev1,
     LoChebyshev2,
     LoElliptic,
+    LoLinkwitzRiley,
     LoShelving,
     Notch,
     ParametricEQ,
@@ -84,6 +106,18 @@ EFFECT_REGISTRY: dict[str, tuple[type[FX], list[str]]] = {
     "normalize": (Normalize, ["peak"]),
     "reverb": (Reverb, ["room_size", "damping", "mix"]),
     "delay": (Delay, ["delay_samples", "feedback", "mix"]),
+    "compressor": (Compressor, ["threshold", "ratio", "attack", "release"]),
+    "expander": (Expander, ["threshold", "ratio", "attack", "release"]),
+    "gate": (Gate, ["threshold", "attack", "release", "floor"]),
+    "limiter": (Limiter, ["threshold", "lookahead", "release"]),
+    "chorus": (Chorus, ["rate", "depth", "delay", "mix"]),
+    "flanger": (Flanger, ["rate", "depth", "delay", "feedback", "mix"]),
+    "phaser": (Phaser, ["rate", "depth", "feedback", "mix"]),
+    "overdrive": (Overdrive, ["gain", "colour"]),
+    "tremolo": (Tremolo, ["rate", "depth"]),
+    "pitchshift": (PitchShift, ["cents"]),
+    "timestretch": (TimeStretch, ["ratio"]),
+    "loudnorm": (Loudnorm, ["target", "ceiling"]),
     # ── biquad filters ──────────────────────────────────────
     "lowpass": (BiquadLPF, ["cutoff", "q"]),
     "highpass": (BiquadHPF, ["cutoff", "q"]),
@@ -91,6 +125,8 @@ EFFECT_REGISTRY: dict[str, tuple[type[FX], list[str]]] = {
     "bandpasspeak": (BiquadBPFPeak, ["cutoff", "q"]),
     "notch": (BiquadNotch, ["cutoff", "q"]),
     "allpass": (BiquadAllPass, ["cutoff", "q"]),
+    # ── FIR filters ─────────────────────────────────────────
+    "fir": (DesignableFIR, ["cutoff", "num_taps"]),
     # ── IIR shortcuts ──────────────────────────────────────
     "lobutterworth": (LoButterworth, ["cutoff", "order"]),
     "hibutterworth": (HiButterworth, ["cutoff", "order"]),
@@ -104,13 +140,18 @@ EFFECT_REGISTRY: dict[str, tuple[type[FX], list[str]]] = {
     "loelliptic": (LoElliptic, ["cutoff", "order"]),
     "hielliptic": (HiElliptic, ["cutoff", "order"]),
     "elliptic": (Elliptic, ["btype", "cutoff", "order"]),
+    "lolinkwitzriley": (LoLinkwitzRiley, ["cutoff", "order"]),
+    "hilinkwitzriley": (HiLinkwitzRiley, ["cutoff", "order"]),
+    "linkwitzriley": (LinkwitzRiley, ["btype", "cutoff", "order"]),
     "loshelving": (LoShelving, ["cutoff", "q", "gain"]),
     "hishelving": (HiShelving, ["cutoff", "q", "gain"]),
     "parametriceq": (ParametricEQ, ["frequency", "q", "gain"]),
-    "peaking": (Peaking, ["cutoff", "q"]),
+    "peaking": (Peaking, ["cutoff", "q", "gain"]),
     "iirnotch": (Notch, ["cutoff", "q"]),
     "iirallpass": (AllPass, ["cutoff", "q"]),
 }
+
+_BOOL_FLAGS = frozenset({"--clamp", "--pass-zero", "--pass_zero"})
 
 
 # ---------------------------------------------------------------------------
@@ -266,6 +307,7 @@ def _group_tokens(tokens: list[str]) -> list[list[str]]:
             if (
                 tok.startswith("--")
                 and "=" not in tok
+                and tok.lower() not in _BOOL_FLAGS
                 and i + 1 < n
                 and not tokens[i + 1].startswith("--")
             ):
@@ -414,7 +456,10 @@ def load_effects_from_config(path: str | Path) -> list[FX]:
             available = ", ".join(sorted(EFFECT_REGISTRY))
             raise ValueError(f"Unknown effect '{name}' in config. Available: {available}")
         cls, _ = EFFECT_REGISTRY[name]
-        result.append(cls(**entry))
+        try:
+            result.append(cls(**entry))
+        except TypeError as exc:
+            raise ValueError(f"Invalid parameters for effect '{name}': {exc}") from exc
 
     return result
 

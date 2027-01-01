@@ -23,9 +23,15 @@ def _ensure_presets_dir() -> Path:
 
 
 def _preset_path(name: str) -> Path:
-    """Return the file path for a named preset."""
+    """Return the file path for a named preset, rejecting path traversal."""
+    if not name or "/" in name or "\\" in name or ".." in name:
+        raise ValueError(f"Invalid preset name: {name!r}")
     if not name.endswith(".toml"):
         name = name + ".toml"
+    base = PRESETS_DIR.resolve()
+    candidate = (PRESETS_DIR / name).resolve()
+    if candidate.parent != base:
+        raise ValueError(f"Invalid preset name: {name!r}")
     return PRESETS_DIR / name
 
 
@@ -115,30 +121,38 @@ def preset_save_cmd(
         raise typer.Exit(code=1)
 
     # Validate that all effects parse correctly
-    from cli.parsing import parse_effect_list
+    from torchfx.cli.parsing import EFFECT_REGISTRY, _coerce_value, parse_effect_list
 
     parse_effect_list(effect)  # raises ValueError on bad specs
 
-    # Write TOML
+    def _toml_literal(v: int | float | bool | str) -> str:
+        if isinstance(v, bool):
+            return "true" if v else "false"
+        if isinstance(v, int | float):
+            return repr(v)
+        escaped = v.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{escaped}"'
+
+    # Write TOML (preserving both positional and keyword params with typed values)
     lines: list[str] = []
     for spec in effect:
         effect_name, _, params_str = spec.partition(":")
+        norm_name = effect_name.strip().lower()
+        _, pos_names = EFFECT_REGISTRY[norm_name]
         lines.append("[[effects]]")
-        lines.append(f'name = "{effect_name.strip().lower()}"')
+        lines.append(f'name = "{norm_name}"')
         if params_str.strip():
+            pos_idx = 0
             for token in params_str.split(","):
                 token = token.strip()
+                if not token:
+                    continue
                 if "=" in token:
                     key, _, val = token.partition("=")
-                    # Try to write numeric values without quotes
-                    try:
-                        float(val.strip())
-                        lines.append(f"{key.strip()} = {val.strip()}")
-                    except ValueError:
-                        lines.append(f'{key.strip()} = "{val.strip()}"')
+                    lines.append(f"{key.strip()} = {_toml_literal(_coerce_value(val.strip()))}")
                 else:
-                    # Positional — skip in TOML (user should use key=val)
-                    pass
+                    lines.append(f"{pos_names[pos_idx]} = {_toml_literal(_coerce_value(token))}")
+                    pos_idx += 1
         lines.append("")
 
     path.write_text("\n".join(lines))
@@ -205,10 +219,12 @@ def preset_apply_cmd(
         typer.echo(f"Error: preset '{name}' not found.", err=True)
         raise typer.Exit(code=1)
 
-    from cli.parsing import load_effects_from_config
+    from torchfx.cli.app import get_state
+    from torchfx.cli.parsing import load_effects_from_config
     from torchfx.realtime import StreamProcessor
 
+    device = str(get_state().get("device", "cpu"))
     effects = load_effects_from_config(path)
-    processor = StreamProcessor(effects=effects)
+    processor = StreamProcessor(effects=effects, device=device)
     processor.process_file(input_file, output_file)
     typer.echo(f"✓ Applied '{name}' → {output_file}")

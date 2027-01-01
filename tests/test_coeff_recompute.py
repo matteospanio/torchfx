@@ -66,7 +66,7 @@ def test_fs_change_resets_df1_state():
     reused = LoButterworth(cutoff=100, order=4, fs=1000)
     for _ in range(3):
         reused(x)  # accumulate plenty of DF1 state at fs=1000
-    assert reused._state_y is not None
+    assert reused._state is not None
 
     reused.fs = 2000
     out_after = reused(x)  # first post-change forward must ignore the old state

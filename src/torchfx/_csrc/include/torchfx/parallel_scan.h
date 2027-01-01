@@ -1,87 +1,55 @@
 #pragma once
 
 #include <torch/types.h>
+#include <tuple>
 
 namespace torchfx {
 
-// Parallel prefix scan for second-order IIR (biquad) filtering.
+// Parallel prefix scan for second-order IIR (biquad) filtering in Direct Form II
+// Transposed (DF2T).
 //
-// Reformulates the biquad recurrence as a linear recurrence with 3x3 matrix
-// multiplication as the associative operator, then applies a Blelloch
-// work-efficient parallel prefix scan.
+// Recurrence:
+//   y[n]  = b0*x[n] + s1[n-1]
+//   s1[n] = (b1 - a1*b0)*x[n] - a1*s1[n-1] + s2[n-1]
+//   s2[n] = (b2 - a2*b0)*x[n] - a2*s1[n-1]
 //
-// The biquad: y[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] - a1*y[n-1] - a2*y[n-2]
-//
-// Step 1: Precompute forcing f[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2]
-// Step 2: Reformulate as s[n] = M[n] * s[n-1] where:
-//         s[n] = [y[n], y[n-1], 1]^T
-//         M[n] = [-a1, -a2, f[n]; 1, 0, 0; 0, 0, 1]
-// Step 3: Parallel prefix scan over M[0..T-1] with matrix multiply
+// In reduced 3x3 matrix form s[n] = M[n] * s[n-1] with s = [s1, s2, 1]^T:
+//   M[n] = [-a1, 1, c1*x[n]; -a2, 0, c2*x[n]; 0, 0, 1]
+// where c1 = b1 - a1*b0, c2 = b2 - a2*b0. M[n] depends ONLY on x[n], requiring
+// no cross-tile input lookback and only 2 state scalars per (section, channel).
 
-// Compute f[n] = b0*x[n] + b1*x[n-1] + b2*x[n-2] for all n, with state prepend.
-// Input:  x [C, T], b0/b1/b2 (scalars), state_x [C, 2] = {x[-1], x[-2]}
-// Output: f [C, T]
-torch::Tensor compute_forcing(
-    const torch::Tensor& x,
-    double b0, double b1, double b2,
-    const torch::Tensor& state_x);
+// Fused all-K-sections sequential DF2T kernel (T <= threshold): 1 kernel launch
+// for the entire cascade, updating `state` [K, C, 2] in place.
+void fused_sos_sequential_into(
+    const torch::Tensor& x,       // [C, T]
+    const torch::Tensor& sos_dev, // [K, 5] normalized {b0, b1, b2, a1, a2} on device
+    torch::Tensor& state,         // [K, C, 2] in/out
+    torch::Tensor& y_out);        // [C, T]
 
-// In-place variant: write the forcing into a caller-provided [C, T] buffer instead
-// of allocating. Used by the cascade to reuse one scratch buffer across all
-// sections (no per-section allocation), which keeps the kernel sequence and its
-// buffer addresses stable for CUDA graph capture.
-void compute_forcing_into(
-    const torch::Tensor& x,
-    double b0, double b1, double b2,
-    const torch::Tensor& state_x,
-    torch::Tensor& f_out);
-
-// Parallel biquad via prefix scan.
-// Input:  f [C, T] (precomputed forcing), a1, a2 (feedback coefficients),
-//         state [C, 2] = {y[-1], y[-2]} per channel,
-//         threshold: signals with T <= threshold use the sequential kernel;
-//         longer signals use the work-efficient parallel scan.
-// Output: y [C, T], updated state [C, 2]
-std::tuple<torch::Tensor, torch::Tensor> parallel_biquad_scan(
-    const torch::Tensor& f,
-    double a1,
-    double a2,
-    const torch::Tensor& state,
-    int threshold);
-
-// In-place variant: write the scan output into caller-provided ``y_out`` [C, T] and
-// use caller-provided ``block_agg`` scratch (sized >= C*ceil(T/512)*6, ignored on the
-// sequential branch). Does NOT extract the new state — the caller reads it from
-// ``y_out`` (in place for the cascade). Lets the cascade reuse one set of scratch
-// buffers across sections so capture sees stable buffer addresses.
-void parallel_biquad_scan_into(
-    const torch::Tensor& f,
-    double a1,
-    double a2,
-    const torch::Tensor& state,
-    int threshold,
-    torch::Tensor& y_out,
-    torch::Tensor& block_agg);
-
-// Fused per-section SOS path: the FIR forcing is folded into the scan so each
-// section is a single kernel launch (sequential branch -> fused_sequential_kernel;
-// parallel branch -> single-pass decoupled-look-back fused_scan_kernel). Reads
-// ``state_x`` (forcing history) and ``state_y`` (recurrence init); writes ``y_out``.
-// ``status`` / ``aggregate`` / ``prefix`` are caller-owned per-forward scratch reused
-// across sections (gated by ``epoch`` = section index); ``tile_counter`` is this
-// section's [C] dispenser. ``status`` and ``tile_counter`` must be zero before s=0.
-void fused_sos_scan_into(
-    const torch::Tensor& x,
+// Single-pass decoupled-look-back DF2T scan for one section (T > threshold).
+// Writes filtered output into `y_out` [C, T] and the final section state into
+// `next_state_s` [C, 2] (distinct from `state_s` to avoid cross-block races).
+void fused_sos_scan_df2t_into(
+    const torch::Tensor& x,          // [C, T]
     double b0, double b1, double b2,
     double a1, double a2,
-    const torch::Tensor& state_x,
-    const torch::Tensor& state_y,
-    int threshold,
-    torch::Tensor& y_out,
-    torch::Tensor& status,
-    torch::Tensor& aggregate,
-    torch::Tensor& prefix,
-    torch::Tensor& tile_counter,
+    const torch::Tensor& state_s,    // [C, 2] initial {s1, s2}
+    torch::Tensor& y_out,            // [C, T]
+    torch::Tensor& next_state_s,     // [C, 2] final {s1, s2}
+    torch::Tensor& status,           // [C * num_blocks] int32 epoch-tagged
+    torch::Tensor& aggregate,        // [C * num_blocks * 6]
+    torch::Tensor& prefix,           // [C * num_blocks * 6]
+    torch::Tensor& tile_counter,     // [C] int32 dispenser for this section
     int epoch);
+
+// Legacy 3-phase Blelloch DF2T scan oracle (TORCHFX_FUSED_SCAN=0).
+void oracle_sos_scan_df2t_into(
+    const torch::Tensor& x,          // [C, T]
+    double b0, double b1, double b2,
+    double a1, double a2,
+    const torch::Tensor& state_s,    // [C, 2]
+    torch::Tensor& y_out,            // [C, T]
+    torch::Tensor& next_state_s,     // [C, 2]
+    torch::Tensor& block_agg);       // [C * num_blocks * 6]
 
 }  // namespace torchfx

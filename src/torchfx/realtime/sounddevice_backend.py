@@ -157,6 +157,8 @@ class SoundDeviceBackend(AudioBackend):
                 "Cannot open stream: stream is already open or running",
                 suggestion="Close the existing stream first",
             )
+        if self._stream is not None:
+            self.close()
 
         self._config = config
         self._callback = callback
@@ -169,7 +171,11 @@ class SoundDeviceBackend(AudioBackend):
             "int24": "int24",
             "int32": "int32",
         }
-        sd_dtype = dtype_map.get(config.dtype, "float32")
+        if config.dtype not in dtype_map:
+            raise StreamError(
+                f"Unsupported audio dtype {config.dtype!r}; expected one of {sorted(dtype_map)}"
+            )
+        sd_dtype = dtype_map[config.dtype]
 
         try:
             direction = config.direction
@@ -234,19 +240,35 @@ class SoundDeviceBackend(AudioBackend):
         config = self._config
         assert config is not None
 
-        # Detect whether the user's callback accepts the optional
-        # ``status`` argument. We inspect once to avoid swallowing
-        # TypeErrors raised from inside the callback during processing.
-        accepts_status = True
+        # Detect whether the user's callback accepts the optional ``status``
+        # argument (positionally or keyword-only). We inspect once to avoid
+        # swallowing TypeErrors raised from inside the callback.
+        status_mode = "positional"  # "positional" | "keyword" | "none"
         try:
             sig = inspect.signature(callback)
             params = list(sig.parameters.values())
-            accepts_status = len(params) >= 4 or any(
-                p.kind == inspect.Parameter.VAR_POSITIONAL or p.name == "status" for p in params
-            )
+            status_param = next((p for p in params if p.name == "status"), None)
+            pos_params = [
+                p
+                for p in params
+                if p.kind
+                in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+            ]
+            has_varargs = any(p.kind == inspect.Parameter.VAR_POSITIONAL for p in params)
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params)
+            if status_param is not None:
+                if status_param.kind == inspect.Parameter.KEYWORD_ONLY:
+                    status_mode = "keyword"
+                else:
+                    status_mode = "positional"
+            elif len(pos_params) >= 4 or has_varargs:
+                status_mode = "positional"
+            elif has_varkw:
+                status_mode = "keyword"
+            else:
+                status_mode = "none"
         except (TypeError, ValueError):
-            # Built-in / C-level callable — assume new signature.
-            accepts_status = True
+            status_mode = "positional"
 
         # Pre-allocate tensors once — dimensions are fixed for the stream's lifetime.
         buf = config.buffer_size
@@ -292,30 +314,42 @@ class SoundDeviceBackend(AudioBackend):
 
             # Convert input: numpy (frames, channels) -> pre-allocated tensor (channels, frames)
             if indata is not None and _in_np is not None:
+                in_view = _in_np if frames == buf else _in_np[:, :frames]
                 if mono_in:
                     # Mono fast-path: no transpose needed, just copy the column
-                    np.copyto(_in_np[0], indata[:, 0])
+                    np.copyto(in_view[0], indata[:frames, 0])
                 else:
-                    np.copyto(_in_np, indata.T)
+                    np.copyto(in_view, indata[:frames].T)
 
             # Zero the output tensor in-place (no allocation)
             if outdata is not None:
-                _output_tensor.zero_()
+                (_output_tensor if frames == buf else _output_tensor[:, :frames]).zero_()
 
-            in_t = _input_tensor if indata is not None else _empty
-            out_t = _output_tensor if outdata is not None else _empty
-            if accepts_status:
+            in_t = (
+                (_input_tensor if frames == buf else _input_tensor[:, :frames])
+                if indata is not None
+                else _empty
+            )
+            out_t = (
+                (_output_tensor if frames == buf else _output_tensor[:, :frames])
+                if outdata is not None
+                else _empty
+            )
+            if status_mode == "positional":
                 callback(in_t, out_t, frames, backend_status)
+            elif status_mode == "keyword":
+                callback(in_t, out_t, frames, status=backend_status)
             else:
                 callback(in_t, out_t, frames)
 
             # Copy output back: tensor (channels, frames) -> numpy (frames, channels)
             if outdata is not None and _out_np is not None:
+                out_view = _out_np if frames == buf else _out_np[:, :frames]
                 if mono_out:
                     # Mono fast-path: no transpose needed
-                    np.copyto(outdata[:, 0], _out_np[0])
+                    np.copyto(outdata[:frames, 0], out_view[0])
                 else:
-                    np.copyto(outdata, _out_np.T)
+                    np.copyto(outdata[:frames], out_view.T)
 
         return sd_callback
 
@@ -397,14 +431,17 @@ class SoundDeviceBackend(AudioBackend):
                 suggestion="Configure channels_in > 0",
             )
 
-        data, _overflowed = self._sd.rec(
-            frames=num_frames,
-            samplerate=self._config.sample_rate,
-            channels=self._config.channels_in,
-            dtype=self._config.dtype,
-            blocking=True,
-        )
-        return torch.from_numpy(data.T.copy())
+        if self._stream is not None:
+            data, _overflowed = self._stream.read(num_frames)
+        else:
+            data = self._sd.rec(
+                frames=num_frames,
+                samplerate=self._config.sample_rate,
+                channels=self._config.channels_in,
+                dtype=self._config.dtype,
+                blocking=True,
+            )
+        return torch.from_numpy(np.asarray(data).T.copy())
 
     def write(self, data: Tensor) -> None:
         """Write audio frames using blocking API.
@@ -429,9 +466,12 @@ class SoundDeviceBackend(AudioBackend):
             )
 
         # Convert tensor (channels, frames) -> numpy (frames, channels)
-        np_data = data.numpy().T
-        self._sd.play(
-            np_data,
-            samplerate=self._config.sample_rate,
-            blocking=True,
-        )
+        np_data = np.ascontiguousarray(data.detach().cpu().numpy().T)
+        if self._stream is not None:
+            self._stream.write(np_data)
+        else:
+            self._sd.play(
+                np_data,
+                samplerate=self._config.sample_rate,
+                blocking=True,
+            )

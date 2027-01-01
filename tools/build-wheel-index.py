@@ -33,10 +33,12 @@ Usage
 from __future__ import annotations
 
 import argparse
+import hashlib
 import re
 import shutil
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 # Wheel filename grammar (PEP 427): {distribution}-{version}(-{build})?-
 #   {python}-{abi}-{platform}.whl
@@ -58,6 +60,20 @@ def _local_segment(version: str) -> str:
     if "+" not in version:
         return ""
     return version.split("+", 1)[1]
+
+
+def _normalize_name(name: str) -> str:
+    """Normalize a distribution name per PEP 503."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _sha256(path: Path) -> str:
+    """Return lowercase hex SHA-256 digest of *path*."""
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _write_html(path: Path, links: list[tuple[str, str]]) -> None:
@@ -85,7 +101,7 @@ def build_index(input_dir: Path, output_dir: Path) -> None:
         if not cuda:
             skipped.append(w.name)  # no +cuXXX -> not a GPU wheel
             continue
-        grouped.setdefault((cuda, dist), []).append(w)
+        grouped.setdefault((cuda, _normalize_name(dist)), []).append(w)
 
     if skipped:
         print("skipping (no CUDA local-version segment):", file=sys.stderr)
@@ -99,7 +115,7 @@ def build_index(input_dir: Path, output_dir: Path) -> None:
             shutil.copy2(f, proj_dir / f.name)
         _write_html(
             proj_dir / "index.html",
-            [(f.name, f.name) for f in sorted(files)],
+            [(f"{quote(f.name)}#sha256={_sha256(proj_dir / f.name)}", f.name) for f in sorted(files)],
         )
 
     # Top-level index per CUDA tag listing the projects served from it.

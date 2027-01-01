@@ -67,11 +67,32 @@ def unfold(x: Tensor, kernel_size: int, stride: int) -> Tensor:
     return padded.as_strided(shape + [n_frames, kernel_size], strides)
 
 
+def _next_fast_len(n: int) -> int:
+    """Return the smallest 5-smooth integer (2^a * 3^b * 5^c) >= n."""
+    if n <= 1:
+        return 1
+    best = 1 << (n - 1).bit_length()
+    p5 = 1
+    while p5 < best:
+        p35 = p5
+        while p35 < best:
+            # Find smallest power of 2 such that p35 * 2^a >= n
+            q = (n + p35 - 1) // p35
+            p2 = 1 << (q - 1).bit_length() if q > 1 else 1
+            cand = p35 * p2
+            if cand < best:
+                best = cand
+            p35 *= 3
+        p5 *= 5
+    return best
+
+
 def fft_conv1d(
     x: Tensor,
     kernel: Tensor,
     padding: tuple[int, int] = (0, 0),
     block_ratio: float = 5.0,
+    kernel_z_cache: dict[tuple[int, torch.device, torch.dtype], Tensor] | None = None,
 ) -> Tensor:
     """Overlap-save FFT convolution matching :func:`torch.nn.functional.conv1d`.
 
@@ -116,12 +137,19 @@ def fft_conv1d(
     if block_ratio < 1:
         raise RuntimeError("Block ratio must be greater than 1.")
 
-    block_size: int = min(int(kernel_size * block_ratio), length)
+    raw_block = min(int(kernel_size * block_ratio), length)
+    block_size: int = _next_fast_len(max(raw_block, kernel_size))
     fold_stride = block_size - kernel_size + 1
 
-    # Pad kernel to block_size and pre-compute its FFT (once).
-    kernel_padded = pad_to(kernel, block_size)  # [1, 1, block_size]
-    kernel_z = torch.fft.rfft(kernel_padded, dim=-1)  # [1, 1, freq_bins]
+    # Pad kernel to block_size and pre-compute its FFT (cached across calls when provided).
+    cache_key = (block_size, kernel.device, kernel.dtype)
+    if kernel_z_cache is not None and cache_key in kernel_z_cache:
+        kernel_z = kernel_z_cache[cache_key]
+    else:
+        kernel_padded = pad_to(kernel, block_size)  # [1, 1, block_size]
+        kernel_z = torch.fft.rfft(kernel_padded, dim=-1)  # [1, 1, freq_bins]
+        if kernel_z_cache is not None:
+            kernel_z_cache[cache_key] = kernel_z
 
     # Extract overlapping frames: [B, C, F, block_size]
     frames = unfold(x, block_size, fold_stride)

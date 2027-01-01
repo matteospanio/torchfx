@@ -31,10 +31,15 @@ jobs:
             dnf-pkg: 12-4
             torch-index: https://download.pytorch.org/whl/cu124
             extra-skip: "cp314-*"
+            # CUDA 12.4 nvcc rejects GCC 14 (manylinux_2_28 default); use GCC 13.
+            extra-dnf: "gcc-toolset-13-gcc-c++"
+            extra-env: "CC=/opt/rh/gcc-toolset-13/root/usr/bin/gcc CXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++ CUDAHOSTCXX=/opt/rh/gcc-toolset-13/root/usr/bin/g++"
           - tag: cu128
             dnf-pkg: 12-8
             torch-index: https://download.pytorch.org/whl/cu128
             extra-skip: ""
+            extra-dnf: ""
+            extra-env: ""
 
     env:
       # Override the CPU-focused defaults from pyproject.toml's
@@ -56,22 +61,27 @@ jobs:
       CIBW_BEFORE_ALL_LINUX: >
         dnf config-manager --add-repo
         https://developer.download.nvidia.com/compute/cuda/repos/rhel8/x86_64/cuda-rhel8.repo
-        && dnf install -y cuda-toolkit-${{ matrix.cuda.dnf-pkg }}
+        && dnf install -y cuda-toolkit-${{ matrix.cuda.dnf-pkg }} ${{ matrix.cuda.extra-dnf }}
 
       CIBW_BEFORE_BUILD_LINUX: |
         git config --global --add safe.directory '*' &&
         git checkout HEAD -- pyproject.toml &&
-        sed -i 's|^version = "\(.*\)"$|version = "\1+${{ matrix.cuda.tag }}"|' pyproject.toml &&
-        pip install torch --index-url ${{ matrix.cuda.torch-index }}
+        sed -i 's|^version = "\(.*\)"$|version = "\1+${{ matrix.cuda.tag }}"|' pyproject.toml
 
       # Empty TORCHFX_NO_CUDA disables the CPU-only override baked into
       # pyproject.toml's [tool.cibuildwheel] block, so CMake's CUDA
       # detection runs and links the CUDA kernels into torchfx_ext.
+      # PIP_INDEX_URL ensures `python -m build`'s isolated venv resolves
+      # torch from the matching CUDA wheel index (single download, exact ABI).
       CIBW_ENVIRONMENT_LINUX: >
         TORCHFX_NO_CUDA=
+        TORCHFX_REQUIRE_CUDA=1
+        PIP_INDEX_URL=${{ matrix.cuda.torch-index }}
+        PIP_EXTRA_INDEX_URL=https://pypi.org/simple
         PATH=/usr/local/cuda/bin:$PATH
         CUDACXX=/usr/local/cuda/bin/nvcc
         LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH
+        ${{ matrix.cuda.extra-env }}
 
       # Strip torch + CUDA shared libraries so the wheel doesn't bundle
       # gigabytes of code already provided by the user's torch install.

@@ -35,12 +35,13 @@ class TestAvailability:
         assert _ops.is_native_available() is True
 
     def test_extension_importable(self):
-        """The pre-built extension module must be importable."""
-        from torchfx import torchfx_ext
+        """Fluxion CPU backend is always importable; CUDA extension is optional."""
+        from fluxion import _fluxion
 
-        assert hasattr(torchfx_ext, "biquad_forward")
-        assert hasattr(torchfx_ext, "sos_forward")
-        assert hasattr(torchfx_ext, "delay_line_forward")
+        assert hasattr(_fluxion, "sos_forward_stateful_f32")
+        assert hasattr(_fluxion, "compressor_forward_stateful_f32")
+        assert hasattr(_fluxion, "delay_line_forward_f32")
+        assert isinstance(_ops.is_cuda_extension_available(), bool)
 
 
 # ---------- biquad dispatch ----------
@@ -56,16 +57,15 @@ class TestBiquadDispatch:
     def test_passthrough_biquad(self):
         b, a = self._coeffs()
         x = torch.randn(2, 256, dtype=torch.float64)
-        y, sx, sy = _ops.biquad_forward(x, b, a, None, None)
+        y, s = _ops.biquad_forward(x, b, a, None)
         torch.testing.assert_close(y, x)
 
     def test_state_defaults_allocated(self):
         b, a = self._coeffs()
         x = torch.randn(2, 256, dtype=torch.float64)
-        y, sx, sy = _ops.biquad_forward(x, b, a, None, None)
+        y, s = _ops.biquad_forward(x, b, a, None)
         assert y.shape == x.shape
-        assert sx.shape == (2, 2)
-        assert sy.shape == (2, 2)
+        assert s.shape == (2, 2)
 
     def test_state_roundtrip(self):
         """Feeding back the returned state must not raise and must preserve shape."""
@@ -73,11 +73,10 @@ class TestBiquadDispatch:
         x1 = torch.randn(2, 128, dtype=torch.float64)
         x2 = torch.randn(2, 128, dtype=torch.float64)
 
-        _, sx, sy = _ops.biquad_forward(x1, b, a, None, None)
-        y2, sx2, sy2 = _ops.biquad_forward(x2, b, a, sx, sy)
+        _, s = _ops.biquad_forward(x1, b, a, None)
+        y2, s2 = _ops.biquad_forward(x2, b, a, s)
         assert y2.shape == x2.shape
-        assert sx2.shape == sx.shape
-        assert sy2.shape == sy.shape
+        assert s2.shape == s.shape
 
     def test_nontrivial_matches_scipy(self):
         """A real lowpass biquad matches scipy.signal.sosfilt."""
@@ -88,7 +87,7 @@ class TestBiquadDispatch:
 
         b = torch.tensor(sos[0, :3], dtype=torch.float64)
         a = torch.tensor(sos[0, 3:], dtype=torch.float64)
-        y, _, _ = _ops.biquad_forward(x, b, a, None, None)
+        y, _ = _ops.biquad_forward(x, b, a, None)
 
         np.testing.assert_allclose(y.numpy(), ref, atol=1e-6, rtol=1e-6)
 
@@ -110,17 +109,16 @@ class TestSosDispatch:
     def test_passthrough_sos(self):
         sos = self._sos()
         x = torch.randn(2, 256, dtype=torch.float64)
-        y, sx, sy = _ops.parallel_iir_forward(x, sos, None, None)
+        y, s = _ops.parallel_iir_forward(x, sos, None)
         torch.testing.assert_close(y, x)
 
     def test_state_defaults_allocated(self):
         sos = self._sos()
         x = torch.randn(2, 256, dtype=torch.float64)
-        y, sx, sy = _ops.parallel_iir_forward(x, sos, None, None)
+        y, s = _ops.parallel_iir_forward(x, sos, None)
         assert y.shape == x.shape
-        # state is (K, C, 2)
-        assert sx.shape == (sos.shape[0], x.shape[0], 2)
-        assert sy.shape == (sos.shape[0], x.shape[0], 2)
+        # DF2T state is (K, C, 2)
+        assert s.shape == (sos.shape[0], x.shape[0], 2)
 
     def test_nontrivial_matches_scipy(self):
         """A 4th-order Butterworth matches scipy.signal.sosfilt."""
@@ -130,7 +128,7 @@ class TestSosDispatch:
         ref = sps.sosfilt(sos_np, x.numpy(), axis=-1)
 
         sos = torch.tensor(sos_np, dtype=torch.float64)
-        y, _, _ = _ops.parallel_iir_forward(x, sos, None, None)
+        y, _ = _ops.parallel_iir_forward(x, sos, None)
 
         np.testing.assert_allclose(y.numpy(), ref, atol=1e-4, rtol=1e-4)
 

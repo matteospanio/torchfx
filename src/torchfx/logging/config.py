@@ -106,17 +106,22 @@ def enable_logging(
         if isinstance(handler, logging.NullHandler):
             logger.removeHandler(handler)
 
-    # Check if we already have a StreamHandler
-    has_stream_handler = any(
-        isinstance(h, logging.StreamHandler) and not isinstance(h, logging.NullHandler)
-        for h in logger.handlers
+    # Update existing TorchFX-managed StreamHandler or attach a new one.
+    managed = next(
+        (h for h in logger.handlers if getattr(h, "_torchfx_managed", False)),
+        None,
     )
-
-    if not has_stream_handler:
+    formatter = logging.Formatter(format_string, datefmt=date_format)
+    if managed is not None:
+        managed.setLevel(getattr(logging, level))
+        managed.setFormatter(formatter)
+        if stream is not None and isinstance(managed, logging.StreamHandler):
+            managed.setStream(stream)
+    else:
         handler = logging.StreamHandler(stream or sys.stderr)  # type: ignore[arg-type]
         handler.setLevel(getattr(logging, level))
-        formatter = logging.Formatter(format_string, datefmt=date_format)
         handler.setFormatter(formatter)
+        handler._torchfx_managed = True  # type: ignore[attr-defined]
         logger.addHandler(handler)
 
 
@@ -161,10 +166,11 @@ def disable_logging() -> None:
     """
     logger = logging.getLogger("torchfx")
 
-    # Remove all handlers
+    # Remove only TorchFX-managed handlers (preserve user-attached handlers).
     for handler in logger.handlers[:]:
-        logger.removeHandler(handler)
-        handler.close()
+        if getattr(handler, "_torchfx_managed", False) or isinstance(handler, logging.NullHandler):
+            logger.removeHandler(handler)
+            handler.close()
 
     # Re-attach NullHandler
     logger.addHandler(logging.NullHandler())

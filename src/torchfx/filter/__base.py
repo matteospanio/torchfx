@@ -168,10 +168,10 @@ Explicit sampling frequency specification:
 """
 
 import abc
-from collections.abc import Sequence
+from typing import Any
 
 import torch
-from torch import Tensor
+from torch import Tensor, nn
 from typing_extensions import override
 
 from torchfx.effect import FX
@@ -420,10 +420,20 @@ class AbstractFilter(FX, abc.ABC):
     # ``cutoff`` or ``order`` after the first call triggers a redesign.
     _coeff_fingerprint: tuple[tuple[str, object], ...] | None = None
     # Set by ``FX.freeze()``. When True the forward guard skips the (per-call)
-    # fs/fingerprint recompute check: coefficients are treated as final, which
+    # fs/dirty recompute check: coefficients are treated as final, which
     # makes the module export/``torch.compile`` friendly. Coefficients are still
     # designed once if they were never computed.
     _frozen: bool = False
+    # O(1) dirty flag updated by ``__setattr__`` whenever a public design
+    # attribute is assigned, avoiding per-forward ``sorted(self.__dict__)`` scans.
+    _params_dirty: bool = True
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if not name.startswith("_") and not isinstance(value, torch.Tensor | nn.Module):
+            object.__setattr__(self, "_params_dirty", True)
+        if name == "_sos":
+            object.__setattr__(self, "_sos_device_cache", None)
+        super().__setattr__(name, value)
 
     def _design_fingerprint(self) -> tuple[tuple[str, object], ...]:
         """Snapshot the public scalar design parameters of this filter.
@@ -439,10 +449,10 @@ class AbstractFilter(FX, abc.ABC):
             if k.startswith("_"):
                 continue
             v = self.__dict__[k]
-            if isinstance(v, (int, float, complex, str, bool, type(None))):
+            if isinstance(v, int | float | complex | str | bool | type(None)):
                 items.append((k, v))
-            elif isinstance(v, (tuple, list)) and all(
-                isinstance(e, (int, float, str, bool)) for e in v
+            elif isinstance(v, tuple | list) and all(
+                isinstance(e, int | float | str | bool) for e in v
             ):
                 items.append((k, tuple(v)))
         return tuple(items)
@@ -1023,7 +1033,7 @@ class ParallelFilterCombination(AbstractFilter):
 
     """
 
-    filters: Sequence[AbstractFilter]
+    filters: nn.ModuleList
 
     @property
     @override
@@ -1032,7 +1042,7 @@ class ParallelFilterCombination(AbstractFilter):
 
     def __init__(self, *filters: AbstractFilter, fs: int | None = None) -> None:
         super().__init__()
-        self.filters = filters
+        self.filters = nn.ModuleList(filters)
         self.fs = fs
 
     @property
@@ -1044,13 +1054,20 @@ class ParallelFilterCombination(AbstractFilter):
         self._fs = value
         if value is not None:
             for f in self.filters:
-                if hasattr(f, "fs") and f.fs is None:
-                    f.fs = value
+                if hasattr(f, "fs") and getattr(f, "fs", None) is None:
+                    f.fs = value  # type: ignore[assignment]
 
     @override
     def compute_coefficients(self) -> None:
         for f in self.filters:
-            f.compute_coefficients()
+            f.compute_coefficients()  # type: ignore[operator]
+
+    def reset_state(self) -> None:
+        """Reset streaming state on every child filter in the combination."""
+        for f in self.filters:
+            reset = getattr(f, "reset_state", None)
+            if callable(reset):
+                reset()
 
     @override
     @torch.no_grad()

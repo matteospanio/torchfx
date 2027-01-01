@@ -608,6 +608,23 @@ wheels = [
 ]
 
 [[package]]
+name = "fluxion-dsp"
+version = "0.4.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e5/50/f8ef047ca709b7bb7fce8bd9f763b6e86effb23ae83be0291cdca78c2b6f/fluxion_dsp-0.4.0.tar.gz", hash = "sha256:ca8fc17e4657a304d8dffaed33c794a859be4eb6d63699fdee1be7773da512f0", size = 415975, upload-time = "2026-12-31T23:08:15.245Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b3/6e/2b9431f19878ae0ae7d6746b64c08d0609ce3614b318da3f310589d77115/fluxion_dsp-0.4.0-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:89f3ec71046ff5c073b617f0269fd9823c876ade5c193a70d99290379717b8c5", size = 1652983, upload-time = "2026-12-31T23:08:07.974Z" },
+    { url = "https://files.pythonhosted.org/packages/32/a8/5fdcc370c6d5825339fea8db17b27d3138767977944e6bc8eeb91af3e934/fluxion_dsp-0.4.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:9d33794c435ad050e7459542cd8efb8d8e031731f2945a67dfc84965ce731f4b", size = 1421543, upload-time = "2026-12-31T23:08:09.856Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/b5/08c3e48cc9d3839aef6b62bddc435e3b22dd3b11b7ca337cab0fb610c2c4/fluxion_dsp-0.4.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:c9d76ca45fc045cacf85cfbfd091a833288c7a3de3fd9c3cb65cd7c7d9e99e8a", size = 1782132, upload-time = "2026-12-31T23:08:11.479Z" },
+    { url = "https://files.pythonhosted.org/packages/85/0c/3b700a180579f142b3ee5d405cbfef8e91032d4b9eb8ff2d83859def11f7/fluxion_dsp-0.4.0-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:0c065df21fb0eb80cc2557698551e2a40c25da38ea1a89026a254b2bf5768b2b", size = 1472785, upload-time = "2026-12-31T23:08:12.792Z" },
+    { url = "https://files.pythonhosted.org/packages/66/93/7a70b5f7895be24b0b086112372fd5930a5fb46fb23a1c303f7494c677ba/fluxion_dsp-0.4.0-cp310-abi3-win_amd64.whl", hash = "sha256:a0f5bbfbb4d97c7871056fafb7ae640465d488f15ba568941a6548fa411d6fe3", size = 1745367, upload-time = "2026-12-31T23:08:14.042Z" },
+]
+
+[[package]]
 name = "fsspec"
 version = "2026.6.0"
 source = { registry = "https://pypi.org/simple" }
@@ -2882,14 +2899,35 @@ wheels = [
 
 [[package]]
 name = "torchfx"
-version = "0.9.0"
+version = "0.10.0"
 source = { editable = "." }
 dependencies = [
     { name = "annotated-types" },
+    { name = "fluxion-dsp" },
     { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "soundfile" },
     { name = "torch" },
+]
+
+[package.optional-dependencies]
+all = [
+    { name = "prompt-toolkit" },
+    { name = "rich" },
+    { name = "sounddevice" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "typer" },
+    { name = "watchdog" },
+]
+cli = [
+    { name = "prompt-toolkit" },
+    { name = "rich" },
+    { name = "tomli", marker = "python_full_version < '3.11'" },
+    { name = "typer" },
+    { name = "watchdog" },
+]
+realtime = [
+    { name = "sounddevice" },
 ]
 
 [package.dev-dependencies]
@@ -2941,10 +2979,24 @@ realtime = [
 [package.metadata]
 requires-dist = [
     { name = "annotated-types", specifier = ">=0.7.0" },
+    { name = "fluxion-dsp", specifier = ">=0.4.0" },
     { name = "numpy", specifier = ">=2.2.4" },
+    { name = "prompt-toolkit", marker = "extra == 'all'", specifier = ">=3.0" },
+    { name = "prompt-toolkit", marker = "extra == 'cli'", specifier = ">=3.0" },
+    { name = "rich", marker = "extra == 'all'", specifier = ">=13.0" },
+    { name = "rich", marker = "extra == 'cli'", specifier = ">=13.0" },
+    { name = "sounddevice", marker = "extra == 'all'", specifier = ">=0.4.6" },
+    { name = "sounddevice", marker = "extra == 'realtime'", specifier = ">=0.4.6" },
     { name = "soundfile", specifier = ">=0.13.1" },
+    { name = "tomli", marker = "python_full_version < '3.11' and extra == 'all'", specifier = ">=2.0" },
+    { name = "tomli", marker = "python_full_version < '3.11' and extra == 'cli'", specifier = ">=2.0" },
     { name = "torch", specifier = ">=2.6.0" },
+    { name = "typer", marker = "extra == 'all'", specifier = ">=0.16.0" },
+    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.16.0" },
+    { name = "watchdog", marker = "extra == 'all'", specifier = ">=4.0" },
+    { name = "watchdog", marker = "extra == 'cli'", specifier = ">=4.0" },
 ]
+provides-extras = ["cli", "realtime", "all"]
 
 [package.metadata.requires-dev]
 cli = [

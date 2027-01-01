@@ -118,6 +118,12 @@ class Biquad(AbstractFilter):
         fs: int | None = None,
     ) -> None:
         super().__init__()
+        if cutoff <= 0:
+            raise ValueError(f"cutoff must be positive, got {cutoff}.")
+        if q <= 0:
+            raise ValueError(f"q must be positive, got {q}.")
+        if fs is not None and fs <= 0:
+            raise ValueError(f"Sample rate (fs) must be positive, got {fs}.")
         self.cutoff = cutoff
         self.q = q
         self.fs = fs
@@ -126,10 +132,8 @@ class Biquad(AbstractFilter):
         self._sos: Tensor | None = None
         self._sos_device_cache: Tensor | None = None
 
-        # Per-section DF1 state: [K=1, C, 2], None until first forward
-        self._state_x: Tensor | None = None
-        self._state_y: Tensor | None = None
-        # Sampling rate the cached coefficients were designed for (see forward).
+        # Per-section DF2T state: [K=1, C, 2], None until first forward
+        self._state: Tensor | None = None
         self._coeff_fs: int | None = None
 
     @property
@@ -140,12 +144,7 @@ class Biquad(AbstractFilter):
     @property
     def a(self) -> Tensor | None:
         """Denominator coefficients ``[1, a1, a2]`` (read-only view into SOS)."""
-        if self._sos is None:
-            return None
-        return torch.tensor(
-            [1.0, self._sos[0, 4].item(), self._sos[0, 5].item()],
-            dtype=torch.float64,
-        )
+        return self._sos[0, 3:] if self._sos is not None else None
 
     def _finalize_coeffs(
         self,
@@ -198,34 +197,43 @@ class Biquad(AbstractFilter):
         # applies stale taps. When frozen (FX.freeze) the fs/fingerprint check is
         # skipped, but a never-designed biquad is still designed once.
         need_recompute = self._sos is None or (
-            not self._frozen
-            and (self.fs != self._coeff_fs or self._design_fingerprint() != self._coeff_fingerprint)
+            not self._frozen and (self.fs != self._coeff_fs or self._params_dirty)
         )
         if need_recompute:
             self.compute_coefficients()
             self._coeff_fs = self.fs
-            self._coeff_fingerprint = self._design_fingerprint()
+            self._params_dirty = False
             self._sos_device_cache = None
-            # Coefficients changed: accumulated DF1 state no longer matches.
-            self._state_x = None
-            self._state_y = None
+            self._state = None
         assert self._sos is not None
         from torchfx.filter.iir import _sos_cascade_forward
 
-        result, self._sos_device_cache, self._state_x, self._state_y = _sos_cascade_forward(
-            x, self._sos, self._sos_device_cache, self._state_x, self._state_y
+        result, self._sos_device_cache, self._state = _sos_cascade_forward(
+            x, self._sos, self._sos_device_cache, self._state
         )
         return result
 
     def reset_state(self) -> None:
-        """Clear accumulated filter state.
+        """Clear accumulated filter state."""
+        self._state = None
 
-        Call when switching audio sources or seeking to reset DF1 state.
+    def certify(self) -> tuple[str, float]:
+        """Certify pole stability via Fluxion's Jury stability checker."""
+        if self._sos is None or (
+            not self._frozen and (self.fs != self._coeff_fs or self._params_dirty)
+        ):
+            if self.fs is None:
+                raise ValueError("Sample rate (fs) must be set before certifying.")
+            self.compute_coefficients()
+            self._coeff_fs = self.fs
+            self._params_dirty = False
+        assert self._sos is not None
+        import fluxion
 
-        """
-        self._state_x = None
-        self._state_y = None
-        self._sos_device_cache = None
+        verdict, margin = fluxion.certify_sos(
+            self._sos.detach().to(device="cpu", dtype=torch.float32).contiguous().numpy()
+        )
+        return str(verdict), float(margin)
 
     @staticmethod
     def _compute_omega_alpha(
@@ -233,24 +241,11 @@ class Biquad(AbstractFilter):
         q: float,
         fs: int,
     ) -> tuple[float, float, float]:
-        """Compute angular frequency components for biquad design.
-
-        Parameters
-        ----------
-        cutoff : float
-            Frequency in Hz.
-        q : float
-            Quality factor.
-        fs : int
-            Sample rate in Hz.
-
-        Returns
-        -------
-        tuple[float, float, float]
-            ``(sin_w0, cos_w0, alpha)`` where ``w0 = 2*pi*cutoff/fs`` and
-            ``alpha = sin(w0) / (2*Q)``.
-
-        """
+        """Compute angular frequency components for biquad design."""
+        if cutoff <= 0 or cutoff >= 0.5 * fs:
+            raise ValueError(f"cutoff must be in (0, fs/2) = (0, {0.5 * fs}), got {cutoff}.")
+        if q <= 0:
+            raise ValueError(f"q must be positive, got {q}.")
         w0 = 2.0 * math.pi * cutoff / fs
         sin_w0 = math.sin(w0)
         cos_w0 = math.cos(w0)

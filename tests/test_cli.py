@@ -10,8 +10,8 @@ import soundfile as sf
 import torch
 from typer.testing import CliRunner
 
-from cli.app import app
-from cli.parsing import (
+from torchfx.cli.app import app
+from torchfx.cli.parsing import (
     EFFECT_REGISTRY,
     _coerce_value,
     list_effects,
@@ -338,8 +338,14 @@ class TestRecordCommand:
 
         mock_sd = MagicMock()
         mock_sd_getter.return_value = mock_sd
-        # Simulate 1 second of recorded audio
-        mock_sd.rec.return_value = np.random.randn(44100, 1).astype(np.float32)
+        # Simulate chunked InputStream recording of 1 second of audio
+        mock_stream = MagicMock()
+        mock_stream.read.side_effect = lambda n: (
+            np.random.randn(n, 1).astype(np.float32),
+            False,
+        )
+        mock_sd.InputStream.return_value.__enter__.return_value = mock_stream
+        mock_sd.InputStream.return_value.__exit__.return_value = False
 
         out = tmp_path / "rec.wav"
         result = runner.invoke(
@@ -504,14 +510,14 @@ class TestPresetCommands:
     """Test the preset sub-app."""
 
     def test_preset_list_empty(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", tmp_path / "presets")
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", tmp_path / "presets")
         result = runner.invoke(app, ["preset", "list"])
         assert result.exit_code == 0
         assert "No presets" in result.output
 
     def test_preset_save_and_list(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         presets_dir = tmp_path / "presets"
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", presets_dir)
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", presets_dir)
 
         result = runner.invoke(
             app,
@@ -527,7 +533,7 @@ class TestPresetCommands:
         assert "test-preset" in result.output
 
     def test_preset_save_no_effects(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", tmp_path / "presets")
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", tmp_path / "presets")
         result = runner.invoke(app, ["preset", "save", "empty"])
         assert result.exit_code == 1
 
@@ -535,13 +541,13 @@ class TestPresetCommands:
         presets_dir = tmp_path / "presets"
         presets_dir.mkdir()
         (presets_dir / "demo.toml").write_text('[[effects]]\nname = "normalize"\n')
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", presets_dir)
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", presets_dir)
         result = runner.invoke(app, ["preset", "show", "demo"])
         assert result.exit_code == 0
         assert "normalize" in result.output
 
     def test_preset_show_not_found(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", tmp_path / "presets")
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", tmp_path / "presets")
         result = runner.invoke(app, ["preset", "show", "nonexistent"])
         assert result.exit_code == 1
 
@@ -549,7 +555,7 @@ class TestPresetCommands:
         presets_dir = tmp_path / "presets"
         presets_dir.mkdir()
         (presets_dir / "todel.toml").write_text('[[effects]]\nname = "normalize"\n')
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", presets_dir)
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", presets_dir)
 
         result = runner.invoke(app, ["preset", "delete", "todel"])
         assert result.exit_code == 0
@@ -557,7 +563,7 @@ class TestPresetCommands:
         assert not (presets_dir / "todel.toml").exists()
 
     def test_preset_delete_not_found(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", tmp_path / "presets")
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", tmp_path / "presets")
         result = runner.invoke(app, ["preset", "delete", "nope"])
         assert result.exit_code == 1
 
@@ -567,7 +573,7 @@ class TestPresetCommands:
         presets_dir = tmp_path / "presets"
         presets_dir.mkdir()
         (presets_dir / "dup.toml").write_text('[[effects]]\nname = "normalize"\n')
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", presets_dir)
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", presets_dir)
 
         result = runner.invoke(app, ["preset", "save", "dup", "-e", "normalize"])
         assert result.exit_code == 1
@@ -579,7 +585,7 @@ class TestPresetCommands:
         presets_dir = tmp_path / "presets"
         presets_dir.mkdir()
         (presets_dir / "dup.toml").write_text('[[effects]]\nname = "normalize"\n')
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", presets_dir)
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", presets_dir)
 
         result = runner.invoke(app, ["preset", "save", "dup", "-e", "gain:0.5", "--force"])
         assert result.exit_code == 0
@@ -590,7 +596,7 @@ class TestPresetCommands:
         presets_dir = tmp_path / "presets"
         presets_dir.mkdir()
         (presets_dir / "testfx.toml").write_text('[[effects]]\nname = "gain"\ngain = 0.5\n')
-        monkeypatch.setattr("cli.commands.preset.PRESETS_DIR", presets_dir)
+        monkeypatch.setattr("torchfx.cli.commands.preset.PRESETS_DIR", presets_dir)
 
         out = tmp_path / "applied.wav"
         result = runner.invoke(app, ["preset", "apply", "testfx", str(wav_file), str(out)])
@@ -607,7 +613,7 @@ class TestReplCommands:
     """Test individual REPL command handlers."""
 
     def test_cmd_add_and_list(self) -> None:
-        from cli.repl import _ReplState, _cmd_add, _cmd_list
+        from torchfx.cli.repl import _cmd_add, _cmd_list, _ReplState
 
         state = _ReplState()
         result = _cmd_add(state, ["normalize"])
@@ -618,14 +624,14 @@ class TestReplCommands:
         assert "normalize" in result
 
     def test_cmd_add_invalid(self) -> None:
-        from cli.repl import _ReplState, _cmd_add
+        from torchfx.cli.repl import _cmd_add, _ReplState
 
         state = _ReplState()
         result = _cmd_add(state, ["doesnotexist"])
         assert "Unknown effect" in result
 
     def test_cmd_remove(self) -> None:
-        from cli.repl import _ReplState, _cmd_add, _cmd_remove
+        from torchfx.cli.repl import _cmd_add, _cmd_remove, _ReplState
 
         state = _ReplState()
         _cmd_add(state, ["normalize"])
@@ -636,14 +642,14 @@ class TestReplCommands:
         assert len(state.effects) == 1
 
     def test_cmd_remove_invalid_index(self) -> None:
-        from cli.repl import _ReplState, _cmd_remove
+        from torchfx.cli.repl import _cmd_remove, _ReplState
 
         state = _ReplState()
         result = _cmd_remove(state, ["5"])
         assert "Invalid" in result
 
     def test_cmd_effects(self) -> None:
-        from cli.repl import _ReplState, _cmd_effects
+        from torchfx.cli.repl import _cmd_effects, _ReplState
 
         state = _ReplState()
         result = _cmd_effects(state, [])
@@ -651,7 +657,7 @@ class TestReplCommands:
         assert "gain" in result
 
     def test_cmd_clear(self) -> None:
-        from cli.repl import _ReplState, _cmd_add, _cmd_clear
+        from torchfx.cli.repl import _cmd_add, _cmd_clear, _ReplState
 
         state = _ReplState()
         _cmd_add(state, ["normalize"])
@@ -662,14 +668,14 @@ class TestReplCommands:
         assert len(state.effects) == 0
 
     def test_cmd_info_no_file(self) -> None:
-        from cli.repl import _ReplState, _cmd_info
+        from torchfx.cli.repl import _cmd_info, _ReplState
 
         state = _ReplState()
         result = _cmd_info(state, [])
         assert "No file loaded" in result
 
     def test_cmd_load(self, wav_file: Path) -> None:
-        from cli.repl import _ReplState, _cmd_load
+        from torchfx.cli.repl import _cmd_load, _ReplState
 
         state = _ReplState()
         result = _cmd_load(state, [str(wav_file)])
@@ -677,14 +683,14 @@ class TestReplCommands:
         assert state.wave is not None
 
     def test_cmd_load_not_found(self) -> None:
-        from cli.repl import _ReplState, _cmd_load
+        from torchfx.cli.repl import _cmd_load, _ReplState
 
         state = _ReplState()
         result = _cmd_load(state, ["/nonexistent.wav"])
         assert "not found" in result
 
     def test_cmd_save(self, wav_file: Path, tmp_path: Path) -> None:
-        from cli.repl import _ReplState, _cmd_add, _cmd_load, _cmd_save
+        from torchfx.cli.repl import _cmd_add, _cmd_load, _cmd_save, _ReplState
 
         state = _ReplState()
         _cmd_load(state, [str(wav_file)])
@@ -696,7 +702,7 @@ class TestReplCommands:
         assert out.exists()
 
     def test_cmd_save_no_file(self) -> None:
-        from cli.repl import _ReplState, _cmd_save
+        from torchfx.cli.repl import _cmd_save, _ReplState
 
         state = _ReplState()
         result = _cmd_save(state, ["out.wav"])

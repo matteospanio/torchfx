@@ -78,9 +78,16 @@ class StreamProcessor:
             raise ValueError(f"Overlap ({overlap}) must be less than chunk_size ({chunk_size})")
 
         self._effects: list[FX] = self._normalize_effects(effects)
+        if overlap > 0 and any(callable(getattr(e, "reset_state", None)) for e in self._effects):
+            raise ValueError(
+                "overlap > 0 is incompatible with stateful effects (IIR/Biquad/SOS/"
+                "Compressor/Expander/Limiter/Reverb), because overlapping samples "
+                "would be fed through the internal state twice. Use overlap=0."
+            )
         self._chunk_size = chunk_size
         self._overlap = overlap
         self._device = device
+        self._plan: list[nn.Module] = list(self._effects)
 
     def __enter__(self) -> StreamProcessor:
         """Return self for use as context manager.
@@ -136,16 +143,11 @@ class StreamProcessor:
             If a filter's cutoff frequency exceeds the Nyquist frequency.
 
         """
+        from torchfx._config import apply_fs
+        from torchfx.filter.fused import build_fused_plan
+
         nyquist = fs / 2.0
         for effect in self._effects:
-            if hasattr(effect, "fs"):
-                current_fs = effect.fs
-                if current_fs != fs:
-                    effect.fs = fs  # type: ignore
-                    # Changing sample rate invalidates any buffered filter/effect state.
-                    reset_state = getattr(effect, "reset_state", None)
-                    if callable(reset_state):
-                        reset_state()
             # Validate cutoff before computing coefficients
             if isinstance(effect, AbstractFilter) and hasattr(effect, "cutoff"):
                 cutoff = effect.cutoff
@@ -155,8 +157,8 @@ class StreamProcessor:
                         f"below the Nyquist frequency ({nyquist} Hz) for sample rate "
                         f"{fs} Hz. Reduce the cutoff or use a higher sample rate file."
                     )
-            if isinstance(effect, AbstractFilter) and not effect._has_computed_coeff:
-                effect.compute_coefficients()
+            apply_fs(effect, fs)
+        self._plan = build_fused_plan(self._effects)
 
     @torch.no_grad()
     def process_file(
@@ -222,28 +224,26 @@ class StreamProcessor:
         if subtype is None:
             subtype = "FLOAT" if format == "WAV" else None
 
-        # Process and write chunks
-        with sf.SoundFile(
-            str(output_path),
-            mode="w",
-            samplerate=fs,
-            channels=channels,
-            format=format,
-            subtype=subtype,
-        ) as out_file:
+        # Process and write chunks (open input file once outside loop)
+        with (
+            sf.SoundFile(str(input_path), mode="r") as in_file,
+            sf.SoundFile(
+                str(output_path),
+                mode="w",
+                samplerate=fs,
+                channels=channels,
+                format=format,
+                subtype=subtype,
+            ) as out_file,
+        ):
             hop_size = self._chunk_size - self._overlap
             offset = 0
 
             while offset < num_frames:
-                # Read chunk (with overlap)
                 read_size = min(self._chunk_size, num_frames - offset)
-                data_np, sample_rate = sf.read(
-                    str(input_path),
-                    start=offset,
-                    stop=offset + read_size,
-                    dtype="float32",
-                    always_2d=True,
-                )
+                if self._overlap > 0:
+                    in_file.seek(offset)
+                data_np = in_file.read(read_size, dtype="float32", always_2d=True)
                 waveform = torch.from_numpy(data_np.T.copy())
 
                 # Move to processing device
@@ -252,7 +252,7 @@ class StreamProcessor:
 
                 # Apply effect chain
                 input_time = waveform.shape[-1]
-                for effect in self._effects:
+                for effect in self._plan:
                     if not isinstance(effect, nn.Module):
                         raise TypeError("Effects must inherit from torch.nn.Module")
                     call_effect = cast(Callable[[Tensor], Tensor], effect)
@@ -277,6 +277,8 @@ class StreamProcessor:
                 # Write: convert (channels, frames) -> (frames, channels)
                 out_file.write(write_data.numpy().T)
 
+                if offset + read_size >= num_frames:
+                    break
                 offset += hop_size
                 _logger.debug("Processed %d / %d frames", min(offset, num_frames), num_frames)
 
@@ -323,43 +325,42 @@ class StreamProcessor:
         hop_size = self._chunk_size - self._overlap
         offset = 0
 
-        while offset < num_frames:
-            read_size = min(self._chunk_size, num_frames - offset)
-            data_np, _sample_rate = sf.read(
-                str(input_path),
-                start=offset,
-                stop=offset + read_size,
-                dtype="float32",
-                always_2d=True,
-            )
-            waveform = torch.from_numpy(data_np.T.copy())
+        with sf.SoundFile(str(input_path), mode="r") as in_file:
+            while offset < num_frames:
+                read_size = min(self._chunk_size, num_frames - offset)
+                if self._overlap > 0:
+                    in_file.seek(offset)
+                data_np = in_file.read(read_size, dtype="float32", always_2d=True)
+                waveform = torch.from_numpy(data_np.T.copy())
 
-            if self._device != "cpu":
-                waveform = waveform.to(self._device)
+                if self._device != "cpu":
+                    waveform = waveform.to(self._device)
 
-            input_time = waveform.shape[-1]
-            for effect in self._effects:
-                if not isinstance(effect, nn.Module):
-                    raise TypeError("Effects must inherit from torch.nn.Module")
-                call_effect = cast(Callable[[Tensor], Tensor], effect)
-                waveform = call_effect(waveform)
-                if waveform.shape[-1] != input_time:
-                    raise ValueError(
-                        "StreamProcessor only supports effects that preserve chunk length. "
-                        f"Effect {type(effect).__name__} changed length from "
-                        f"{input_time} to {waveform.shape[-1]}."
-                    )
+                input_time = waveform.shape[-1]
+                for effect in self._plan:
+                    if not isinstance(effect, nn.Module):
+                        raise TypeError("Effects must inherit from torch.nn.Module")
+                    call_effect = cast(Callable[[Tensor], Tensor], effect)
+                    waveform = call_effect(waveform)
+                    if waveform.shape[-1] != input_time:
+                        raise ValueError(
+                            "StreamProcessor only supports effects that preserve chunk length. "
+                            f"Effect {type(effect).__name__} changed length from "
+                            f"{input_time} to {waveform.shape[-1]}."
+                        )
 
-            if self._device != "cpu":
-                waveform = waveform.cpu()
+                if self._device != "cpu":
+                    waveform = waveform.cpu()
 
-            # For overlap mode, only yield the non-overlapping part
-            if self._overlap > 0 and offset > 0:
-                yield waveform[:, self._overlap :]
-            else:
-                yield waveform
+                # For overlap mode, only yield the non-overlapping part
+                if self._overlap > 0 and offset > 0:
+                    yield waveform[:, self._overlap :]
+                else:
+                    yield waveform
 
-            offset += hop_size
+                if offset + read_size >= num_frames:
+                    break
+                offset += hop_size
 
     def reset_state(self) -> None:
         """Reset stateful effects in the chain.
@@ -368,6 +369,10 @@ class StreamProcessor:
         from previous processing.
 
         """
+        for stage in self._plan:
+            reset_state = getattr(stage, "reset_state", None)
+            if callable(reset_state):
+                reset_state()
         for effect in self._effects:
             reset_state = getattr(effect, "reset_state", None)
             if callable(reset_state):

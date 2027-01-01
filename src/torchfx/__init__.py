@@ -5,7 +5,7 @@ import torchfx.logging as logging  # noqa: A004
 import torchfx.realtime as realtime
 import torchfx.typing as typing
 import torchfx.validation as validation
-from torchfx._ops import is_native_available
+from torchfx._ops import is_cuda_extension_available, is_native_available
 from torchfx.batch import batch_process
 from torchfx.chain import FilterChain
 from torchfx.effect import FX
@@ -23,5 +23,6 @@ __all__ = [
     "realtime",
     "ddsp",
     "is_native_available",
+    "is_cuda_extension_available",
     "batch_process",
 ]

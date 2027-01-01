@@ -1,7 +1,12 @@
+from importlib.metadata import PackageNotFoundError, version as _pkg_version
+
 project = "TorchFX"
 copyright = "2026, Matteo Spanio"
 author = "Matteo Spanio"
-release = "1"
+try:
+    release = _pkg_version("torchfx")
+except PackageNotFoundError:
+    release = "0.10.0"
 
 extensions = [
     "sphinx.ext.autodoc",
@@ -110,7 +115,6 @@ html_theme_options = {
         "image_light": "_static/tfx_black.svg",
     },
     # "github_url": "https://github.com/matteospanio/torchfx",
-    "use_edit_page_button": False,
     "show_toc_level": 2,
     "use_edit_page_button": True,
     "navbar_align": "left",
