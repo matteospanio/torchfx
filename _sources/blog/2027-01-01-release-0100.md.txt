@@ -1,0 +1,97 @@
+---
+blogpost: true
+date: Jan 01, 2027
+author: Matteo Spanio
+category: releases
+tags: release, fluxion, rust, performance, cuda, realtime, effects, cli
+---
+
+# TorchFX 0.10.0: Fluxion Rust CPU Backend, Pure-Python CPU Wheels, and Deep Ecosystem Integration
+
+**TorchFX 0.10.0** is the biggest architectural step toward v1.0: all CPU native DSP kernels are now powered by [**fluxion-dsp**](https://github.com/matteospanio/fluxion) (`>=0.4.0`), our framework-independent Rust DSP engine shipped as a pre-built `abi3` wheel. The result is **pure-Python CPU wheels (`py3-none-any`)** with zero `libtorch` C++ ABI breakage, up to **7.35× faster multichannel CPU IIR filtering** via AVX2 8×8 register-transpose SIMD, unified Direct Form II Transposed (DF2T) state across CPU and CUDA, stability certification, portable JSON `.fxg` graphs, zero-allocation realtime SOS processing, polyphase resampling, and **8 new effects**.
+
+## Fluxion Rust CPU backend & pure-Python CPU wheels
+
+Previously, every TorchFX CPU wheel compiled a C++ extension linked against `libtorch`, meaning a PyTorch upgrade could break ABI compatibility and every Python version/OS needed its own compiled binary.
+
+In 0.10.0, all six CPU C++ kernels (`iir`, `delay`, `compressor`, `expander`, `limiter`, `reverb`) have been retired in favour of zero-copy NumPy ↔ PyTorch dispatch into `fluxion-dsp`:
+
+- **Pure-Python CPU wheels (`py3-none-any`)** — one universal wheel covers Python 3.10–3.14 on Linux, macOS, and Windows with no C++ compiler or `libtorch` ABI coupling.
+- **Optional CUDA extension (`torchfx_ext`)** — compiled only for CUDA builds (`cu124` and `cu128`). Check availability at runtime with `torchfx.is_cuda_extension_available()`.
+
+### Measured performance (`fs = 48 kHz`, `T = 48,000`)
+
+Measured on an x86-64 workstation with an NVIDIA RTX 3070 (`sm_86`, `nvcc 12.4`):
+
+| Workload | Previous C++ CPU | 0.10.0 Fluxion CPU | 0.10.0 RTX 3070 CUDA |
+|---|---:|---:|---:|
+| **SOS `K=8, C=2`** | 1.133 ms | **1.105 ms** | 0.236 ms |
+| **SOS `K=8, C=16`** | 8.966 ms | **1.219 ms** (**7.35×**) | 1.218 ms |
+| **Compressor `C=2`** | 0.950 ms | **0.966 ms** | — |
+| **Limiter `C=2`** (O(T) deque) | 0.978 ms | **0.747 ms** (**1.31×**) | — |
+| **Reverb `C=2`** | 0.954 ms | **0.708 ms** (**1.35×**) | — |
+
+At 16 channels, Fluxion's stateful AVX2 8×8 register-transpose kernel + Rayon matches an RTX 3070 on 1-second 48 kHz audio.
+
+## DF2T IIR state & CUDA reliability
+
+- **Unified DF2T internal state** (`[C, 2]` / `[K, C, 2]`) across CPU and CUDA halves filter state memory, eliminates cross-tile input lookback in the CUDA parallel scan, and aligns 1:1 with `fluxion-dsp`.
+- **CUDA kernel hardening** — fixed cross-SM coherency in the decoupled-lookback parallel scan with PTX GPU-scope acquire/release loads/stores, added a single-launch device-resident `fused_sos_sequential_kernel`, replaced `-ffast-math` with IEEE-safe flags, and added `CUDAGuard` + `C10_CUDA_KERNEL_LAUNCH_CHECK()` across all kernels.
+- **Fixed `cu124` wheel builds** — CUDA 12.4 `nvcc` now builds with GCC 13 in manylinux and enforces `TORCHFX_REQUIRE_CUDA=1` so CUDA wheel builds fail loudly if `nvcc` is unavailable.
+
+## Stability certification & portable JSON `.fxg`
+
+Every IIR/SOS filter, `FilterChain`, and DDSP `LearnableFilter` now exposes `.certify()`, running Fluxion's Jury stability check and returning `(verdict, margin)`:
+
+```python
+import torchfx as fx
+
+chain = (
+    fx.filter.LoButterworth(1200, order=4, fs=48000)
+    | fx.filter.HiButterworth(100, order=2, fs=48000)
+)
+verdict, margin = chain.certify()
+chain.export_fxg("eq.fxg", fs=48000)
+```
+
+Pure-SOS pipelines compile to **standard Fluxion JSON `.fxg`** (interoperable with Fluxion's CLI, Rust, C, and WebAssembly runtimes). Mixed pipelines (filters + reverb/dynamics) write a versioned TorchFX v2 JSON envelope (no pickle), while legacy v1 `torch.save` artifacts remain loadable with a `DeprecationWarning`.
+
+## Zero-allocation realtime, resampling, and 8 new effects
+
+- **Multichannel `RtChain` realtime fast path** — `RealtimeProcessor` now accelerates pure-SOS CPU chains via `fluxion.RtChain.from_sections(..., channels=C)` with pre-allocated `process_planar` buffers and click-free coefficient updates.
+- **Polyphase resampling** — `Wave.resample(target_fs)` delegates to `fluxion.ensure_fs` (also powering `torchfx convert --rate`).
+- **8 new Fluxion-backed effects** — `Chorus`, `Flanger`, `Phaser`, `Overdrive`, `Tremolo`, `PitchShift`, `TimeStretch`, and `Loudnorm` (ITU-R BS.1770 LUFS), all available in Python (`torchfx.effect`) and in the CLI `EFFECT_REGISTRY`:
+
+```python
+import torchfx as fx
+
+processed = (
+    wave.resample(48000)
+    | fx.effect.Chorus(rate=1.5, mix=0.4)
+    | fx.effect.Overdrive(gain=12.0, colour=0.2)
+    | fx.effect.Loudnorm(target=-14.0, ceiling=-1.0)
+)
+```
+
+- **Packaging & CLI cleanup** — relocated the CLI into `torchfx.cli`, added optional extras (`cli`, `realtime`, `all`), and hardened `StreamProcessor`, `SoundDeviceBackend`, `CudaGraphRunner`, and CLI commands (`record`, `preset`, `watch`, `repl`).
+
+## Installation
+
+Pure-Python CPU wheel (installs `fluxion-dsp>=0.4.0` automatically):
+
+```bash
+pip install torchfx==0.10.0
+# With optional CLI and realtime audio extras:
+pip install "torchfx[cli,realtime]==0.10.0"
+```
+
+CUDA wheels from the GitHub Pages index (`cu128` or `cu124`):
+
+```bash
+pip install torch --index-url https://download.pytorch.org/whl/cu128
+pip install torchfx==0.10.0 \
+    --index-url https://matteospanio.github.io/torchfx/wheels/cu128/ \
+    --extra-index-url https://pypi.org/simple
+```
+
+The full list of changes is in the [CHANGELOG](https://github.com/matteospanio/torchfx/blob/master/CHANGELOG); issues and feedback are welcome on [GitHub](https://github.com/matteospanio/torchfx).

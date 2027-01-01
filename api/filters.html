@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Filters &#8212; TorchFX 1 documentation</title>
+    <title>Filters &#8212; TorchFX 0.10.0 documentation</title>
   
   
   
@@ -39,7 +39,7 @@
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
 
-    <script src="../_static/documentation_options.js?v=6f8f3740"></script>
+    <script src="../_static/documentation_options.js?v=7e54ce6f"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/design-tabs.js?v=f930bc37"></script>
@@ -511,6 +511,20 @@ the -3dB point, center frequency, or transition frequency.</p>
 </dl>
 </div>
 <dl class="py method">
+<dt class="sig sig-object py" id="torchfx.filter.IIR.certify">
+<span class="sig-name descname"><span class="pre">certify</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/iir.html#IIR.certify"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.IIR.certify" title="Link to this definition">#</a></dt>
+<dd><p>Certify pole stability via Fluxion’s Jury stability checker.</p>
+<p>Returns <code class="docutils literal notranslate"><span class="pre">(verdict,</span> <span class="pre">margin)</span></code> where <code class="docutils literal notranslate"><span class="pre">verdict</span></code> is e.g.
+<code class="docutils literal notranslate"><span class="pre">&quot;certified-stable&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">&quot;marginally-stable&quot;</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;unstable&quot;</span></code>,
+and <code class="docutils literal notranslate"><span class="pre">margin</span></code> is the minimum pole distance from the unit circle.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>, <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a>]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="torchfx.filter.IIR.forward">
 <span class="sig-name descname"><span class="pre">forward</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/iir.html#IIR.forward"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.IIR.forward" title="Link to this definition">#</a></dt>
 <dd><p>Define the computation performed at every call.</p>
@@ -524,10 +538,10 @@ registered hooks while the latter silently ignores them.</p>
 </div>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>x</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a>)</p>
+<dd class="field-odd"><p><strong>x</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a>)</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a></p>
+<dd class="field-even"><p><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a></p>
 </dd>
 </dl>
 </dd></dl>
@@ -535,9 +549,9 @@ registered hooks while the latter silently ignores them.</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="torchfx.filter.IIR.reset_state">
 <span class="sig-name descname"><span class="pre">reset_state</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/iir.html#IIR.reset_state"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.IIR.reset_state" title="Link to this definition">#</a></dt>
-<dd><p>Reset filter state for chunk-to-chunk continuity.</p>
-<p>Call this when switching audio sources, seeking in a file, or after changing
-filter coefficients.</p>
+<dd><p>Reset DF2T filter state for chunk-to-chunk continuity.</p>
+<p>Preserves designed SOS coefficients so clearing state between files or
+chunks does not trigger a redundant filter redesign.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>None</p>
@@ -887,10 +901,10 @@ registered hooks while the latter silently ignores them.</p>
 </div>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>x</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a>)</p>
+<dd class="field-odd"><p><strong>x</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a>)</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a></p>
+<dd class="field-even"><p><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a></p>
 </dd>
 </dl>
 </dd></dl>
@@ -1462,10 +1476,10 @@ registered hooks while the latter silently ignores them.</p>
 </div>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>x</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a>)</p>
+<dd class="field-odd"><p><strong>x</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a>)</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a></p>
+<dd class="field-even"><p><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a></p>
 </dd>
 </dl>
 </dd></dl>
@@ -4114,6 +4128,17 @@ via the shared SOS cascade forward path.</p>
 <code class="docutils literal notranslate"><span class="pre">iir.py</span></code>, sharing the precompiled C++/CUDA SOS cascade kernel used by
 higher-order IIR filters.</p>
 <dl class="py method">
+<dt class="sig sig-object py" id="torchfx.filter.Biquad.certify">
+<span class="sig-name descname"><span class="pre">certify</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/biquad.html#Biquad.certify"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.Biquad.certify" title="Link to this definition">#</a></dt>
+<dd><p>Certify pole stability via Fluxion’s Jury stability checker.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>, <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a>]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="torchfx.filter.Biquad.forward">
 <span class="sig-name descname"><span class="pre">forward</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/biquad.html#Biquad.forward"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.Biquad.forward" title="Link to this definition">#</a></dt>
 <dd><p>Apply the biquad filter to the input tensor.</p>
@@ -4134,7 +4159,6 @@ higher-order IIR filters.</p>
 <dt class="sig sig-object py" id="torchfx.filter.Biquad.reset_state">
 <span class="sig-name descname"><span class="pre">reset_state</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/biquad.html#Biquad.reset_state"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.Biquad.reset_state" title="Link to this definition">#</a></dt>
 <dd><p>Clear accumulated filter state.</p>
-<p>Call when switching audio sources or seeking to reset DF1 state.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>None</p>
@@ -4144,13 +4168,13 @@ higher-order IIR filters.</p>
 
 <dl class="py property">
 <dt class="sig sig-object py" id="id21">
-<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">a</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><span class="pre">Tensor</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></em><a class="headerlink" href="#id21" title="Link to this definition">#</a></dt>
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">a</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><span class="pre">Tensor</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></em><a class="headerlink" href="#id21" title="Link to this definition">#</a></dt>
 <dd><p>Denominator coefficients <code class="docutils literal notranslate"><span class="pre">[1,</span> <span class="pre">a1,</span> <span class="pre">a2]</span></code> (read-only view into SOS).</p>
 </dd></dl>
 
 <dl class="py property">
 <dt class="sig sig-object py" id="id22">
-<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">b</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><span class="pre">Tensor</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></em><a class="headerlink" href="#id22" title="Link to this definition">#</a></dt>
+<em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">b</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><span class="pre">Tensor</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></em><a class="headerlink" href="#id22" title="Link to this definition">#</a></dt>
 <dd><p>Numerator coefficients <code class="docutils literal notranslate"><span class="pre">[b0,</span> <span class="pre">b1,</span> <span class="pre">b2]</span></code> (read-only view into SOS).</p>
 </dd></dl>
 
@@ -4966,6 +4990,17 @@ filtered through band <code class="docutils literal notranslate"><span class="pr
 </dl>
 </dd></dl>
 
+<dl class="py method">
+<dt class="sig sig-object py" id="torchfx.filter.LogFilterBank.reset_state">
+<span class="sig-name descname"><span class="pre">reset_state</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/filterbank.html#LogFilterBank.reset_state"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.LogFilterBank.reset_state" title="Link to this definition">#</a></dt>
+<dd><p>Clear accumulated DF2T state on all band filters.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>None</p>
+</dd>
+</dl>
+</dd></dl>
+
 <dl class="py property">
 <dt class="sig sig-object py" id="torchfx.filter.LogFilterBank.center_frequencies">
 <em class="property"><span class="pre">property</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">center_frequencies</span></span><em class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><span class="pre">list</span></a><span class="p"><span class="pre">[</span></span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a><span class="p"><span class="pre">]</span></span></em><a class="headerlink" href="#torchfx.filter.LogFilterBank.center_frequencies" title="Link to this definition">#</a></dt>
@@ -4977,7 +5012,7 @@ filtered through band <code class="docutils literal notranslate"><span class="pr
 <dl class="py class">
 <dt class="sig sig-object py" id="torchfx.filter.FusedSOSCascade">
 <em class="property"><span class="pre">class</span><span class="w"> </span></em><span class="sig-prename descclassname"><span class="pre">torchfx.filter.</span></span><span class="sig-name descname"><span class="pre">FusedSOSCascade</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">filters</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">gain</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/fused.html#FusedSOSCascade"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.FusedSOSCascade" title="Link to this definition">#</a></dt>
-<dd><p>Bases: <a class="reference external" href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html#torch.nn.Module" title="(in PyTorch v2.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">Module</span></code></a></p>
+<dd><p>Bases: <a class="reference internal" href="core.html#torchfx.FX" title="torchfx.effect.FX"><code class="xref py py-class docutils literal notranslate"><span class="pre">FX</span></code></a></p>
 <p>A fused second-order-sections cascade combining multiple IIR filters.</p>
 <p>Merges the SOS matrices of several IIR filters into a single <code class="docutils literal notranslate"><span class="pre">[K_total,</span> <span class="pre">6]</span></code>
 tensor and processes them in one native <code class="docutils literal notranslate"><span class="pre">sos_forward</span></code> call, eliminating
@@ -4998,11 +5033,20 @@ eagerly (<code class="docutils literal notranslate"><span class="pre">compute_co
 </pre></div>
 </div>
 <dl class="py method">
+<dt class="sig sig-object py" id="torchfx.filter.FusedSOSCascade.certify">
+<span class="sig-name descname"><span class="pre">certify</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/fused.html#FusedSOSCascade.certify"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.FusedSOSCascade.certify" title="Link to this definition">#</a></dt>
+<dd><p>Certify pole stability of the fused SOS cascade via Fluxion.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a>[<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a>, <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a>]</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="torchfx.filter.FusedSOSCascade.forward">
 <span class="sig-name descname"><span class="pre">forward</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/fused.html#FusedSOSCascade.forward"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.FusedSOSCascade.forward" title="Link to this definition">#</a></dt>
-<dd><p>Apply the fused SOS cascade.</p>
-<p>On the first call, bootstraps state and enters stateful mode. Subsequent calls
-carry state across chunks.</p>
+<dd><p>Apply the fused SOS cascade, carrying DF2T state across chunks.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><p><strong>x</strong> (<em>Tensor</em>)</p>
@@ -5017,11 +5061,9 @@ carry state across chunks.</p>
 <dt class="sig sig-object py" id="torchfx.filter.FusedSOSCascade.from_chain">
 <em class="property"><span class="pre">classmethod</span><span class="w"> </span></em><span class="sig-name descname"><span class="pre">from_chain</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">chain</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/fused.html#FusedSOSCascade.from_chain"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.FusedSOSCascade.from_chain" title="Link to this definition">#</a></dt>
 <dd><p>Create a fused cascade from an <code class="docutils literal notranslate"><span class="pre">nn.Sequential</span></code> or pipe chain.</p>
-<p>Walks the chain and collects all children that have SOS coefficients (IIR
-filters and biquad filters).</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>chain</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/generated/torch.nn.modules.container.Sequential.html#torch.nn.modules.container.Sequential" title="(in PyTorch v2.15)"><em>Sequential</em></a><em> | </em><a class="reference external" href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html#torch.nn.Module" title="(in PyTorch v2.15)"><em>Module</em></a>)</p>
+<dd class="field-odd"><p><strong>chain</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/generated/torch.nn.modules.container.Sequential.html#torch.nn.modules.container.Sequential" title="(in PyTorch v2.16)"><em>Sequential</em></a><em> | </em><a class="reference external" href="https://docs.pytorch.org/docs/stable/generated/torch.nn.Module.html#torch.nn.Module" title="(in PyTorch v2.16)"><em>Module</em></a>)</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
 <dd class="field-even"><p><a class="reference internal" href="#torchfx.filter.FusedSOSCascade" title="torchfx.filter.fused.FusedSOSCascade"><em>FusedSOSCascade</em></a></p>
@@ -5046,7 +5088,7 @@ filters and biquad filters).</p>
 <dl class="py method">
 <dt class="sig sig-object py" id="torchfx.filter.FusedSOSCascade.reset_state">
 <span class="sig-name descname"><span class="pre">reset_state</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/filter/fused.html#FusedSOSCascade.reset_state"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.filter.FusedSOSCascade.reset_state" title="Link to this definition">#</a></dt>
-<dd><p>Clear accumulated state.</p>
+<dd><p>Clear accumulated DF2T state.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>None</p>
@@ -5115,6 +5157,7 @@ filters and biquad filters).</p>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.IIR"><code class="docutils literal notranslate"><span class="pre">IIR</span></code></a><ul class="nav section-nav flex-column">
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.IIR.fs"><code class="docutils literal notranslate"><span class="pre">IIR.fs</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.IIR.cutoff"><code class="docutils literal notranslate"><span class="pre">IIR.cutoff</span></code></a></li>
+<li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.IIR.certify"><code class="docutils literal notranslate"><span class="pre">IIR.certify()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.IIR.forward"><code class="docutils literal notranslate"><span class="pre">IIR.forward()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.IIR.reset_state"><code class="docutils literal notranslate"><span class="pre">IIR.reset_state()</span></code></a></li>
 </ul>
@@ -5266,6 +5309,7 @@ filters and biquad filters).</p>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.Biquad.fs"><code class="docutils literal notranslate"><span class="pre">Biquad.fs</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.Biquad.b"><code class="docutils literal notranslate"><span class="pre">Biquad.b</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.Biquad.a"><code class="docutils literal notranslate"><span class="pre">Biquad.a</span></code></a></li>
+<li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.Biquad.certify"><code class="docutils literal notranslate"><span class="pre">Biquad.certify()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.Biquad.forward"><code class="docutils literal notranslate"><span class="pre">Biquad.forward()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.Biquad.reset_state"><code class="docutils literal notranslate"><span class="pre">Biquad.reset_state()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#id21"><code class="docutils literal notranslate"><span class="pre">Biquad.a</span></code></a></li>
@@ -5304,10 +5348,12 @@ filters and biquad filters).</p>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.LogFilterBank.filters"><code class="docutils literal notranslate"><span class="pre">LogFilterBank.filters</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.LogFilterBank.compute_coefficients"><code class="docutils literal notranslate"><span class="pre">LogFilterBank.compute_coefficients()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.LogFilterBank.forward"><code class="docutils literal notranslate"><span class="pre">LogFilterBank.forward()</span></code></a></li>
+<li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.LogFilterBank.reset_state"><code class="docutils literal notranslate"><span class="pre">LogFilterBank.reset_state()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.LogFilterBank.center_frequencies"><code class="docutils literal notranslate"><span class="pre">LogFilterBank.center_frequencies</span></code></a></li>
 </ul>
 </li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.FusedSOSCascade"><code class="docutils literal notranslate"><span class="pre">FusedSOSCascade</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.FusedSOSCascade.certify"><code class="docutils literal notranslate"><span class="pre">FusedSOSCascade.certify()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.FusedSOSCascade.forward"><code class="docutils literal notranslate"><span class="pre">FusedSOSCascade.forward()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.FusedSOSCascade.from_chain"><code class="docutils literal notranslate"><span class="pre">FusedSOSCascade.from_chain()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.filter.FusedSOSCascade.move_coeff"><code class="docutils literal notranslate"><span class="pre">FusedSOSCascade.move_coeff()</span></code></a></li>

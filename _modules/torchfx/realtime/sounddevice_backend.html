@@ -7,7 +7,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>torchfx.realtime.sounddevice_backend &#8212; TorchFX 1 documentation</title>
+    <title>torchfx.realtime.sounddevice_backend &#8212; TorchFX 0.10.0 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
 
-    <script src="../../../_static/documentation_options.js?v=6f8f3740"></script>
+    <script src="../../../_static/documentation_options.js?v=7e54ce6f"></script>
     <script src="../../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/design-tabs.js?v=f930bc37"></script>
@@ -1018,6 +1018,8 @@ window.runMermaid = runMermaid;</script>
                 <span class="s2">&quot;Cannot open stream: stream is already open or running&quot;</span><span class="p">,</span>
                 <span class="n">suggestion</span><span class="o">=</span><span class="s2">&quot;Close the existing stream first&quot;</span><span class="p">,</span>
             <span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stream</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_config</span> <span class="o">=</span> <span class="n">config</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_callback</span> <span class="o">=</span> <span class="n">callback</span>
@@ -1030,7 +1032,11 @@ window.runMermaid = runMermaid;</script>
             <span class="s2">&quot;int24&quot;</span><span class="p">:</span> <span class="s2">&quot;int24&quot;</span><span class="p">,</span>
             <span class="s2">&quot;int32&quot;</span><span class="p">:</span> <span class="s2">&quot;int32&quot;</span><span class="p">,</span>
         <span class="p">}</span>
-        <span class="n">sd_dtype</span> <span class="o">=</span> <span class="n">dtype_map</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">config</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="s2">&quot;float32&quot;</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">config</span><span class="o">.</span><span class="n">dtype</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">dtype_map</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="n">StreamError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">&quot;Unsupported audio dtype </span><span class="si">{</span><span class="n">config</span><span class="o">.</span><span class="n">dtype</span><span class="si">!r}</span><span class="s2">; expected one of </span><span class="si">{</span><span class="nb">sorted</span><span class="p">(</span><span class="n">dtype_map</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span>
+            <span class="p">)</span>
+        <span class="n">sd_dtype</span> <span class="o">=</span> <span class="n">dtype_map</span><span class="p">[</span><span class="n">config</span><span class="o">.</span><span class="n">dtype</span><span class="p">]</span>
 
         <span class="k">try</span><span class="p">:</span>
             <span class="n">direction</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">direction</span>
@@ -1096,19 +1102,35 @@ window.runMermaid = runMermaid;</script>
         <span class="n">config</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_config</span>
         <span class="k">assert</span> <span class="n">config</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
 
-        <span class="c1"># Detect whether the user&#39;s callback accepts the optional</span>
-        <span class="c1"># ``status`` argument. We inspect once to avoid swallowing</span>
-        <span class="c1"># TypeErrors raised from inside the callback during processing.</span>
-        <span class="n">accepts_status</span> <span class="o">=</span> <span class="kc">True</span>
+        <span class="c1"># Detect whether the user&#39;s callback accepts the optional ``status``</span>
+        <span class="c1"># argument (positionally or keyword-only). We inspect once to avoid</span>
+        <span class="c1"># swallowing TypeErrors raised from inside the callback.</span>
+        <span class="n">status_mode</span> <span class="o">=</span> <span class="s2">&quot;positional&quot;</span>  <span class="c1"># &quot;positional&quot; | &quot;keyword&quot; | &quot;none&quot;</span>
         <span class="k">try</span><span class="p">:</span>
             <span class="n">sig</span> <span class="o">=</span> <span class="n">inspect</span><span class="o">.</span><span class="n">signature</span><span class="p">(</span><span class="n">callback</span><span class="p">)</span>
             <span class="n">params</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">sig</span><span class="o">.</span><span class="n">parameters</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
-            <span class="n">accepts_status</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">params</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="mi">4</span> <span class="ow">or</span> <span class="nb">any</span><span class="p">(</span>
-                <span class="n">p</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="n">inspect</span><span class="o">.</span><span class="n">Parameter</span><span class="o">.</span><span class="n">VAR_POSITIONAL</span> <span class="ow">or</span> <span class="n">p</span><span class="o">.</span><span class="n">name</span> <span class="o">==</span> <span class="s2">&quot;status&quot;</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">params</span>
-            <span class="p">)</span>
+            <span class="n">status_param</span> <span class="o">=</span> <span class="nb">next</span><span class="p">((</span><span class="n">p</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">params</span> <span class="k">if</span> <span class="n">p</span><span class="o">.</span><span class="n">name</span> <span class="o">==</span> <span class="s2">&quot;status&quot;</span><span class="p">),</span> <span class="kc">None</span><span class="p">)</span>
+            <span class="n">pos_params</span> <span class="o">=</span> <span class="p">[</span>
+                <span class="n">p</span>
+                <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">params</span>
+                <span class="k">if</span> <span class="n">p</span><span class="o">.</span><span class="n">kind</span>
+                <span class="ow">in</span> <span class="p">(</span><span class="n">inspect</span><span class="o">.</span><span class="n">Parameter</span><span class="o">.</span><span class="n">POSITIONAL_ONLY</span><span class="p">,</span> <span class="n">inspect</span><span class="o">.</span><span class="n">Parameter</span><span class="o">.</span><span class="n">POSITIONAL_OR_KEYWORD</span><span class="p">)</span>
+            <span class="p">]</span>
+            <span class="n">has_varargs</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="n">inspect</span><span class="o">.</span><span class="n">Parameter</span><span class="o">.</span><span class="n">VAR_POSITIONAL</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">params</span><span class="p">)</span>
+            <span class="n">has_varkw</span> <span class="o">=</span> <span class="nb">any</span><span class="p">(</span><span class="n">p</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="n">inspect</span><span class="o">.</span><span class="n">Parameter</span><span class="o">.</span><span class="n">VAR_KEYWORD</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">params</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">status_param</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">status_param</span><span class="o">.</span><span class="n">kind</span> <span class="o">==</span> <span class="n">inspect</span><span class="o">.</span><span class="n">Parameter</span><span class="o">.</span><span class="n">KEYWORD_ONLY</span><span class="p">:</span>
+                    <span class="n">status_mode</span> <span class="o">=</span> <span class="s2">&quot;keyword&quot;</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">status_mode</span> <span class="o">=</span> <span class="s2">&quot;positional&quot;</span>
+            <span class="k">elif</span> <span class="nb">len</span><span class="p">(</span><span class="n">pos_params</span><span class="p">)</span> <span class="o">&gt;=</span> <span class="mi">4</span> <span class="ow">or</span> <span class="n">has_varargs</span><span class="p">:</span>
+                <span class="n">status_mode</span> <span class="o">=</span> <span class="s2">&quot;positional&quot;</span>
+            <span class="k">elif</span> <span class="n">has_varkw</span><span class="p">:</span>
+                <span class="n">status_mode</span> <span class="o">=</span> <span class="s2">&quot;keyword&quot;</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="n">status_mode</span> <span class="o">=</span> <span class="s2">&quot;none&quot;</span>
         <span class="k">except</span> <span class="p">(</span><span class="ne">TypeError</span><span class="p">,</span> <span class="ne">ValueError</span><span class="p">):</span>
-            <span class="c1"># Built-in / C-level callable — assume new signature.</span>
-            <span class="n">accepts_status</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="n">status_mode</span> <span class="o">=</span> <span class="s2">&quot;positional&quot;</span>
 
         <span class="c1"># Pre-allocate tensors once — dimensions are fixed for the stream&#39;s lifetime.</span>
         <span class="n">buf</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">buffer_size</span>
@@ -1154,30 +1176,42 @@ window.runMermaid = runMermaid;</script>
 
             <span class="c1"># Convert input: numpy (frames, channels) -&gt; pre-allocated tensor (channels, frames)</span>
             <span class="k">if</span> <span class="n">indata</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">_in_np</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">in_view</span> <span class="o">=</span> <span class="n">_in_np</span> <span class="k">if</span> <span class="n">frames</span> <span class="o">==</span> <span class="n">buf</span> <span class="k">else</span> <span class="n">_in_np</span><span class="p">[:,</span> <span class="p">:</span><span class="n">frames</span><span class="p">]</span>
                 <span class="k">if</span> <span class="n">mono_in</span><span class="p">:</span>
                     <span class="c1"># Mono fast-path: no transpose needed, just copy the column</span>
-                    <span class="n">np</span><span class="o">.</span><span class="n">copyto</span><span class="p">(</span><span class="n">_in_np</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">indata</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">])</span>
+                    <span class="n">np</span><span class="o">.</span><span class="n">copyto</span><span class="p">(</span><span class="n">in_view</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span> <span class="n">indata</span><span class="p">[:</span><span class="n">frames</span><span class="p">,</span> <span class="mi">0</span><span class="p">])</span>
                 <span class="k">else</span><span class="p">:</span>
-                    <span class="n">np</span><span class="o">.</span><span class="n">copyto</span><span class="p">(</span><span class="n">_in_np</span><span class="p">,</span> <span class="n">indata</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
+                    <span class="n">np</span><span class="o">.</span><span class="n">copyto</span><span class="p">(</span><span class="n">in_view</span><span class="p">,</span> <span class="n">indata</span><span class="p">[:</span><span class="n">frames</span><span class="p">]</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
 
             <span class="c1"># Zero the output tensor in-place (no allocation)</span>
             <span class="k">if</span> <span class="n">outdata</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-                <span class="n">_output_tensor</span><span class="o">.</span><span class="n">zero_</span><span class="p">()</span>
+                <span class="p">(</span><span class="n">_output_tensor</span> <span class="k">if</span> <span class="n">frames</span> <span class="o">==</span> <span class="n">buf</span> <span class="k">else</span> <span class="n">_output_tensor</span><span class="p">[:,</span> <span class="p">:</span><span class="n">frames</span><span class="p">])</span><span class="o">.</span><span class="n">zero_</span><span class="p">()</span>
 
-            <span class="n">in_t</span> <span class="o">=</span> <span class="n">_input_tensor</span> <span class="k">if</span> <span class="n">indata</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">_empty</span>
-            <span class="n">out_t</span> <span class="o">=</span> <span class="n">_output_tensor</span> <span class="k">if</span> <span class="n">outdata</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">_empty</span>
-            <span class="k">if</span> <span class="n">accepts_status</span><span class="p">:</span>
+            <span class="n">in_t</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="p">(</span><span class="n">_input_tensor</span> <span class="k">if</span> <span class="n">frames</span> <span class="o">==</span> <span class="n">buf</span> <span class="k">else</span> <span class="n">_input_tensor</span><span class="p">[:,</span> <span class="p">:</span><span class="n">frames</span><span class="p">])</span>
+                <span class="k">if</span> <span class="n">indata</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+                <span class="k">else</span> <span class="n">_empty</span>
+            <span class="p">)</span>
+            <span class="n">out_t</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="p">(</span><span class="n">_output_tensor</span> <span class="k">if</span> <span class="n">frames</span> <span class="o">==</span> <span class="n">buf</span> <span class="k">else</span> <span class="n">_output_tensor</span><span class="p">[:,</span> <span class="p">:</span><span class="n">frames</span><span class="p">])</span>
+                <span class="k">if</span> <span class="n">outdata</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+                <span class="k">else</span> <span class="n">_empty</span>
+            <span class="p">)</span>
+            <span class="k">if</span> <span class="n">status_mode</span> <span class="o">==</span> <span class="s2">&quot;positional&quot;</span><span class="p">:</span>
                 <span class="n">callback</span><span class="p">(</span><span class="n">in_t</span><span class="p">,</span> <span class="n">out_t</span><span class="p">,</span> <span class="n">frames</span><span class="p">,</span> <span class="n">backend_status</span><span class="p">)</span>
+            <span class="k">elif</span> <span class="n">status_mode</span> <span class="o">==</span> <span class="s2">&quot;keyword&quot;</span><span class="p">:</span>
+                <span class="n">callback</span><span class="p">(</span><span class="n">in_t</span><span class="p">,</span> <span class="n">out_t</span><span class="p">,</span> <span class="n">frames</span><span class="p">,</span> <span class="n">status</span><span class="o">=</span><span class="n">backend_status</span><span class="p">)</span>
             <span class="k">else</span><span class="p">:</span>
                 <span class="n">callback</span><span class="p">(</span><span class="n">in_t</span><span class="p">,</span> <span class="n">out_t</span><span class="p">,</span> <span class="n">frames</span><span class="p">)</span>
 
             <span class="c1"># Copy output back: tensor (channels, frames) -&gt; numpy (frames, channels)</span>
             <span class="k">if</span> <span class="n">outdata</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">_out_np</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="n">out_view</span> <span class="o">=</span> <span class="n">_out_np</span> <span class="k">if</span> <span class="n">frames</span> <span class="o">==</span> <span class="n">buf</span> <span class="k">else</span> <span class="n">_out_np</span><span class="p">[:,</span> <span class="p">:</span><span class="n">frames</span><span class="p">]</span>
                 <span class="k">if</span> <span class="n">mono_out</span><span class="p">:</span>
                     <span class="c1"># Mono fast-path: no transpose needed</span>
-                    <span class="n">np</span><span class="o">.</span><span class="n">copyto</span><span class="p">(</span><span class="n">outdata</span><span class="p">[:,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">_out_np</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+                    <span class="n">np</span><span class="o">.</span><span class="n">copyto</span><span class="p">(</span><span class="n">outdata</span><span class="p">[:</span><span class="n">frames</span><span class="p">,</span> <span class="mi">0</span><span class="p">],</span> <span class="n">out_view</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
                 <span class="k">else</span><span class="p">:</span>
-                    <span class="n">np</span><span class="o">.</span><span class="n">copyto</span><span class="p">(</span><span class="n">outdata</span><span class="p">,</span> <span class="n">_out_np</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
+                    <span class="n">np</span><span class="o">.</span><span class="n">copyto</span><span class="p">(</span><span class="n">outdata</span><span class="p">[:</span><span class="n">frames</span><span class="p">],</span> <span class="n">out_view</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
 
         <span class="k">return</span> <span class="n">sd_callback</span>
 
@@ -1270,14 +1304,17 @@ window.runMermaid = runMermaid;</script>
                 <span class="n">suggestion</span><span class="o">=</span><span class="s2">&quot;Configure channels_in &gt; 0&quot;</span><span class="p">,</span>
             <span class="p">)</span>
 
-        <span class="n">data</span><span class="p">,</span> <span class="n">_overflowed</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sd</span><span class="o">.</span><span class="n">rec</span><span class="p">(</span>
-            <span class="n">frames</span><span class="o">=</span><span class="n">num_frames</span><span class="p">,</span>
-            <span class="n">samplerate</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config</span><span class="o">.</span><span class="n">sample_rate</span><span class="p">,</span>
-            <span class="n">channels</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config</span><span class="o">.</span><span class="n">channels_in</span><span class="p">,</span>
-            <span class="n">dtype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span>
-            <span class="n">blocking</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-        <span class="p">)</span>
-        <span class="k">return</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">T</span><span class="o">.</span><span class="n">copy</span><span class="p">())</span></div>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stream</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">data</span><span class="p">,</span> <span class="n">_overflowed</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stream</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="n">num_frames</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sd</span><span class="o">.</span><span class="n">rec</span><span class="p">(</span>
+                <span class="n">frames</span><span class="o">=</span><span class="n">num_frames</span><span class="p">,</span>
+                <span class="n">samplerate</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config</span><span class="o">.</span><span class="n">sample_rate</span><span class="p">,</span>
+                <span class="n">channels</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config</span><span class="o">.</span><span class="n">channels_in</span><span class="p">,</span>
+                <span class="n">dtype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span>
+                <span class="n">blocking</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="k">return</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">data</span><span class="p">)</span><span class="o">.</span><span class="n">T</span><span class="o">.</span><span class="n">copy</span><span class="p">())</span></div>
 
 
 <div class="viewcode-block" id="SoundDeviceBackend.write">
@@ -1305,12 +1342,15 @@ window.runMermaid = runMermaid;</script>
             <span class="p">)</span>
 
         <span class="c1"># Convert tensor (channels, frames) -&gt; numpy (frames, channels)</span>
-        <span class="n">np_data</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span><span class="o">.</span><span class="n">T</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_sd</span><span class="o">.</span><span class="n">play</span><span class="p">(</span>
-            <span class="n">np_data</span><span class="p">,</span>
-            <span class="n">samplerate</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config</span><span class="o">.</span><span class="n">sample_rate</span><span class="p">,</span>
-            <span class="n">blocking</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-        <span class="p">)</span></div>
+        <span class="n">np_data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ascontiguousarray</span><span class="p">(</span><span class="n">data</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span><span class="o">.</span><span class="n">T</span><span class="p">)</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stream</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_stream</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">np_data</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_sd</span><span class="o">.</span><span class="n">play</span><span class="p">(</span>
+                <span class="n">np_data</span><span class="p">,</span>
+                <span class="n">samplerate</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config</span><span class="o">.</span><span class="n">sample_rate</span><span class="p">,</span>
+                <span class="n">blocking</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+            <span class="p">)</span></div>
 </div>
 
 </pre></div>

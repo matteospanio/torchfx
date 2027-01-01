@@ -1,0 +1,1026 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>TorchFX 0.10.0: Fluxion Rust CPU Backend, Pure-Python CPU Wheels, and Deep Ecosystem Integration &#8212; TorchFX 0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=a95f357e85573c9b56d5" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/sphinx-design.min.css?v=95c83b7e" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=a95f357e85573c9b56d5"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
+
+    <script src="../_static/documentation_options.js?v=7e54ce6f"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/design-tabs.js?v=f930bc37"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'blog/2027-01-01-release-0100';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" /> 
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+   
+<link
+  rel="alternate"
+  type="application/atom+xml"
+  href="index/atom.xml"
+  title="TorchFX Blog"
+/>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search the docs ..."
+         aria-label="Search the docs ..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class=" navbar-header-items__start">
+    
+      <div class="navbar-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+    
+    
+      
+    
+    
+    <img src="../_static/tfx_black.svg" class="logo__image only-light" alt=""/>
+    <img src="../_static/tfx.svg" class="logo__image only-dark pst-js-only" alt=""/>
+  
+  
+    <p class="title logo__title">TorchFX</p>
+  
+</a></div>
+    
+  </div>
+  
+  <div class=" navbar-header-items">
+    
+    <div class="me-auto navbar-header-items__center">
+      
+        <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../guides/index.html">
+    Guides
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api/index.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="index.html">
+    Blog
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../glossary.html">
+    Glossary
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+      
+    </div>
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+      
+        <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/matteospanio/torchfx" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://pypi.org/project/torchfx/" title="PyPI" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-python fa-lg" aria-hidden="true"></i><span class="visually-hidden">PyPI</span></a>
+        </li>
+</ul></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+        
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+      <div class="sidebar-header-items__center">
+        
+          
+          
+            <div class="navbar-item">
+<nav>
+  <ul class="bd-navbar-elements navbar-nav">
+    
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../guides/index.html">
+    Guides
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../api/index.html">
+    API Reference
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="index.html">
+    Blog
+  </a>
+</li>
+
+
+<li class="nav-item ">
+  <a class="nav-link nav-internal" href="../glossary.html">
+    Glossary
+  </a>
+</li>
+
+  </ul>
+</nav></div>
+          
+        
+      </div>
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div></div>
+        
+          <div class="navbar-item"><ul class="navbar-icon-links"
+    aria-label="Icon Links">
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://github.com/matteospanio/torchfx" title="GitHub" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-github fa-lg" aria-hidden="true"></i><span class="visually-hidden">GitHub</span></a>
+        </li>
+        <li class="nav-item">
+          
+          
+          
+          
+          
+          
+          
+          
+          <a href="https://pypi.org/project/torchfx/" title="PyPI" class="nav-link pst-navbar-icon" rel="noopener" target="_blank" data-bs-toggle="tooltip" data-bs-placement="bottom"><i class="fa-brands fa-python fa-lg" aria-hidden="true"></i><span class="visually-hidden">PyPI</span></a>
+        </li>
+</ul></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+<div class="ablog-sidebar-item ablog__postcard">
+   
+  <h2>
+     
+    <i class="fa fa-calendar"></i>
+    
+    <span>01 January 2027</span>
+    
+  </h2>
+  <ul>
+    <div class="ablog-sidebar-item ablog__postcard2">
+   
+  <li id="ablog-sidebar-item author ablog__author">
+    <span>
+      
+      <i class="fa-fw fa fa-user"></i>
+      
+    </span>
+     
+    <a href="index/author/matteo-spanio.html">Matteo Spanio</a>
+      
+  </li>
+     
+  <li id="ablog-sidebar-item category ablog__category">
+    <span>
+      
+      <i class="fa-fw fa fa-folder-open"></i>
+      
+    </span>
+     
+    <a href="index/category/releases.html">releases</a>
+      
+  </li>
+   
+  <li id="ablog-sidebar-item tags ablog__tags">
+    <span>
+       
+      <i class="fa-fw fa fa-tags"></i>
+       
+    </span>
+     
+    <a href="index/tag/release.html">release</a>
+        
+    <a href="index/tag/fluxion.html">fluxion</a>
+        
+    <a href="index/tag/rust.html">rust</a>
+        
+    <a href="index/tag/performance.html">performance</a>
+        
+    <a href="index/tag/cuda.html">cuda</a>
+        
+    <a href="index/tag/realtime.html">realtime</a>
+        
+    <a href="index/tag/effects.html">effects</a>
+        
+    <a href="index/tag/cli.html">cli</a>
+      
+  </li>
+   
+</div>
+  </ul>
+</div>
+</div>
+        <div class="sidebar-primary-item">
+<div class="ablog-sidebar-item ablog__recentposts">
+  <h3>
+    <a href="index.html">Recent Posts</a>
+  </h3>
+  <ul>
+     
+    <li>
+      <a href="2026-06-09-release-070.html">
+        09 June - TorchFX 0.7.0: A Dynamics Suite, a Real Reverb, and the Edge
+      </a>
+    </li>
+    
+    <li>
+      <a href="2026-06-04-release-060.html">
+        04 June - TorchFX 0.6.0: FP32 on the GPU, CUDA Graphs, and a Hardened Realtime Path
+      </a>
+    </li>
+    
+    <li>
+      <a href="2026-06-04-fp32-cuda.html">
+        04 June - FP32 on the GPU: 3–3.6× and the End of the Consumer-GPU Penalty
+      </a>
+    </li>
+    
+    <li>
+      <a href="2026-06-04-cuda-graphs.html">
+        04 June - CUDA Graphs for Streaming: One Launch Instead of a Launch Storm
+      </a>
+    </li>
+    
+    <li>
+      <a href="2026-06-04-realtime-streaming.html">
+        04 June - A Hardened Realtime Path: Worker Threads, Allocation-Free Streaming, and Dtype-Aware Dispatch
+      </a>
+    </li>
+    
+  </ul>
+</div>
+</div>
+        <div class="sidebar-primary-item">
+<div class="ablog-sidebar-item ablog__tagcloud">
+  <link
+    rel="stylesheet"
+    href="../_static/ablog/tagcloud.css"
+    type="text/css"
+  />
+  <h3><a href="index/tag.html">Tags</a></h3>
+  <ul class="ablog-cloud">
+     
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/build-system.html">build-system</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/cli.html">cli</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/cmake.html">cmake</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/correctness.html">correctness</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-2">
+      <a href="index/tag/cuda.html">cuda</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/cuda-graphs.html">cuda-graphs</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/dafx.html">dafx</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/dispatch.html">dispatch</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/documentation.html">documentation</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/dynamics.html">dynamics</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/edge.html">edge</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/effects.html">effects</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/fft.html">fft</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/filter-design.html">filter-design</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/fluxion.html">fluxion</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/fp32.html">fp32</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/fusion.html">fusion</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/interactive.html">interactive</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/kernels.html">kernels</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/latency.html">latency</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/live-performance.html">live-performance</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/logging.html">logging</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/native-extension.html">native-extension</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/open-source.html">open-source</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/packaging.html">packaging</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-4">
+      <a href="index/tag/performance.html">performance</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/pipeline.html">pipeline</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/precision.html">precision</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/real-time.html">real-time</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-2">
+      <a href="index/tag/realtime.html">realtime</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-5">
+      <a href="index/tag/release.html">release</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/repl.html">repl</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/reverb.html">reverb</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/rust.html">rust</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/scipy.html">scipy</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/simd.html">simd</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/streaming.html">streaming</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/tooling.html">tooling</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/tools.html">tools</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/validation.html">validation</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/welcome.html">welcome</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/wheels.html">wheels</a>
+    </li>
+      
+    <li class="ablog-cloud ablog-cloud-1">
+      <a href="index/tag/workflow.html">workflow</a>
+    </li>
+     
+  </ul>
+</div>
+</div>
+        <div class="sidebar-primary-item">
+<div class="ablog-sidebar-item ablog__categories">
+  <h3>
+    <a href="index/category.html">Categories</a>
+  </h3>
+  <ul>
+     
+    <li>
+      <a href="index/category/announcements.html">announcements (4)</a>
+    </li>
+      
+    <li>
+      <a href="index/category/features.html">features (5)</a>
+    </li>
+      
+    <li>
+      <a href="index/category/releases.html">releases (8)</a>
+    </li>
+     
+  </ul>
+</div>
+</div>
+        <div class="sidebar-primary-item">
+<div class="ablog-sidebar-item ablog__authors">
+  <h3>
+    <a href="index/author.html">Authors</a>
+  </h3>
+  <ul>
+       
+    <li>
+      <a href="index/author/matteo-spanio.html">Matteo Spanio (17)</a>
+    </li>
+     
+  </ul>
+</div>
+</div>
+        <div class="sidebar-primary-item">
+<div class="ablog-sidebar-item ablog__archives">
+  <h3>
+    <a href="index/archive.html">Archives</a>
+  </h3>
+  <ul>
+     
+    <li>
+      <a href="index/2027.html">2027 (1)</a>
+    </li>
+      
+    <li>
+      <a href="index/2026.html">2026 (14)</a>
+    </li>
+      
+    <li>
+      <a href="index/2025.html">2025 (2)</a>
+    </li>
+     
+  </ul>
+</div>
+</div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item">
+
+<nav aria-label="Breadcrumb" class="d-print-none">
+  <ul class="bd-breadcrumbs">
+    
+    <li class="breadcrumb-item breadcrumb-home">
+      <a href="../index.html" class="nav-link" aria-label="Home">
+        <i class="fa-solid fa-home"></i>
+      </a>
+    </li>
+    <li class="breadcrumb-item active" aria-current="page"><span class="ellipsis">TorchFX 0.10.0: Fluxion Rust CPU Backend, Pure-Python CPU Wheels, and Deep Ecosystem Integration</span></li>
+  </ul>
+</nav>
+</div>
+      
+    </div>
+  
+  
+</div>
+</div>
+              
+              
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                   <section id="torchfx-0-10-0-fluxion-rust-cpu-backend-pure-python-cpu-wheels-and-deep-ecosystem-integration">
+<h1>TorchFX 0.10.0: Fluxion Rust CPU Backend, Pure-Python CPU Wheels, and Deep Ecosystem Integration<a class="headerlink" href="#torchfx-0-10-0-fluxion-rust-cpu-backend-pure-python-cpu-wheels-and-deep-ecosystem-integration" title="Link to this heading">#</a></h1>
+<p><strong>TorchFX 0.10.0</strong> is the biggest architectural step toward v1.0: all CPU native DSP kernels are now powered by <a class="reference external" href="https://github.com/matteospanio/fluxion"><strong>fluxion-dsp</strong></a> (<code class="docutils literal notranslate"><span class="pre">&gt;=0.4.0</span></code>), our framework-independent Rust DSP engine shipped as a pre-built <code class="docutils literal notranslate"><span class="pre">abi3</span></code> wheel. The result is <strong>pure-Python CPU wheels (<code class="docutils literal notranslate"><span class="pre">py3-none-any</span></code>)</strong> with zero <code class="docutils literal notranslate"><span class="pre">libtorch</span></code> C++ ABI breakage, up to <strong>7.35× faster multichannel CPU IIR filtering</strong> via AVX2 8×8 register-transpose SIMD, unified Direct Form II Transposed (DF2T) state across CPU and CUDA, stability certification, portable JSON <code class="docutils literal notranslate"><span class="pre">.fxg</span></code> graphs, zero-allocation realtime SOS processing, polyphase resampling, and <strong>8 new effects</strong>.</p>
+<section id="fluxion-rust-cpu-backend-pure-python-cpu-wheels">
+<h2>Fluxion Rust CPU backend &amp; pure-Python CPU wheels<a class="headerlink" href="#fluxion-rust-cpu-backend-pure-python-cpu-wheels" title="Link to this heading">#</a></h2>
+<p>Previously, every TorchFX CPU wheel compiled a C++ extension linked against <code class="docutils literal notranslate"><span class="pre">libtorch</span></code>, meaning a PyTorch upgrade could break ABI compatibility and every Python version/OS needed its own compiled binary.</p>
+<p>In 0.10.0, all six CPU C++ kernels (<code class="docutils literal notranslate"><span class="pre">iir</span></code>, <code class="docutils literal notranslate"><span class="pre">delay</span></code>, <code class="docutils literal notranslate"><span class="pre">compressor</span></code>, <code class="docutils literal notranslate"><span class="pre">expander</span></code>, <code class="docutils literal notranslate"><span class="pre">limiter</span></code>, <code class="docutils literal notranslate"><span class="pre">reverb</span></code>) have been retired in favour of zero-copy NumPy ↔ PyTorch dispatch into <code class="docutils literal notranslate"><span class="pre">fluxion-dsp</span></code>:</p>
+<ul class="simple">
+<li><p><strong>Pure-Python CPU wheels (<code class="docutils literal notranslate"><span class="pre">py3-none-any</span></code>)</strong> — one universal wheel covers Python 3.10–3.14 on Linux, macOS, and Windows with no C++ compiler or <code class="docutils literal notranslate"><span class="pre">libtorch</span></code> ABI coupling.</p></li>
+<li><p><strong>Optional CUDA extension (<code class="docutils literal notranslate"><span class="pre">torchfx_ext</span></code>)</strong> — compiled only for CUDA builds (<code class="docutils literal notranslate"><span class="pre">cu124</span></code> and <code class="docutils literal notranslate"><span class="pre">cu128</span></code>). Check availability at runtime with <code class="docutils literal notranslate"><span class="pre">torchfx.is_cuda_extension_available()</span></code>.</p></li>
+</ul>
+<section id="measured-performance-fs-48-khz-t-48-000">
+<h3>Measured performance (<code class="docutils literal notranslate"><span class="pre">fs</span> <span class="pre">=</span> <span class="pre">48</span> <span class="pre">kHz</span></code>, <code class="docutils literal notranslate"><span class="pre">T</span> <span class="pre">=</span> <span class="pre">48,000</span></code>)<a class="headerlink" href="#measured-performance-fs-48-khz-t-48-000" title="Link to this heading">#</a></h3>
+<p>Measured on an x86-64 workstation with an NVIDIA RTX 3070 (<code class="docutils literal notranslate"><span class="pre">sm_86</span></code>, <code class="docutils literal notranslate"><span class="pre">nvcc</span> <span class="pre">12.4</span></code>):</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Workload</p></th>
+<th class="head text-right"><p>Previous C++ CPU</p></th>
+<th class="head text-right"><p>0.10.0 Fluxion CPU</p></th>
+<th class="head text-right"><p>0.10.0 RTX 3070 CUDA</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><strong>SOS <code class="docutils literal notranslate"><span class="pre">K=8,</span> <span class="pre">C=2</span></code></strong></p></td>
+<td class="text-right"><p>1.133 ms</p></td>
+<td class="text-right"><p><strong>1.105 ms</strong></p></td>
+<td class="text-right"><p>0.236 ms</p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>SOS <code class="docutils literal notranslate"><span class="pre">K=8,</span> <span class="pre">C=16</span></code></strong></p></td>
+<td class="text-right"><p>8.966 ms</p></td>
+<td class="text-right"><p><strong>1.219 ms</strong> (<strong>7.35×</strong>)</p></td>
+<td class="text-right"><p>1.218 ms</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Compressor <code class="docutils literal notranslate"><span class="pre">C=2</span></code></strong></p></td>
+<td class="text-right"><p>0.950 ms</p></td>
+<td class="text-right"><p><strong>0.966 ms</strong></p></td>
+<td class="text-right"><p>—</p></td>
+</tr>
+<tr class="row-odd"><td><p><strong>Limiter <code class="docutils literal notranslate"><span class="pre">C=2</span></code></strong> (O(T) deque)</p></td>
+<td class="text-right"><p>0.978 ms</p></td>
+<td class="text-right"><p><strong>0.747 ms</strong> (<strong>1.31×</strong>)</p></td>
+<td class="text-right"><p>—</p></td>
+</tr>
+<tr class="row-even"><td><p><strong>Reverb <code class="docutils literal notranslate"><span class="pre">C=2</span></code></strong></p></td>
+<td class="text-right"><p>0.954 ms</p></td>
+<td class="text-right"><p><strong>0.708 ms</strong> (<strong>1.35×</strong>)</p></td>
+<td class="text-right"><p>—</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>At 16 channels, Fluxion’s stateful AVX2 8×8 register-transpose kernel + Rayon matches an RTX 3070 on 1-second 48 kHz audio.</p>
+</section>
+</section>
+<section id="df2t-iir-state-cuda-reliability">
+<h2>DF2T IIR state &amp; CUDA reliability<a class="headerlink" href="#df2t-iir-state-cuda-reliability" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p><strong>Unified DF2T internal state</strong> (<code class="docutils literal notranslate"><span class="pre">[C,</span> <span class="pre">2]</span></code> / <code class="docutils literal notranslate"><span class="pre">[K,</span> <span class="pre">C,</span> <span class="pre">2]</span></code>) across CPU and CUDA halves filter state memory, eliminates cross-tile input lookback in the CUDA parallel scan, and aligns 1:1 with <code class="docutils literal notranslate"><span class="pre">fluxion-dsp</span></code>.</p></li>
+<li><p><strong>CUDA kernel hardening</strong> — fixed cross-SM coherency in the decoupled-lookback parallel scan with PTX GPU-scope acquire/release loads/stores, added a single-launch device-resident <code class="docutils literal notranslate"><span class="pre">fused_sos_sequential_kernel</span></code>, replaced <code class="docutils literal notranslate"><span class="pre">-ffast-math</span></code> with IEEE-safe flags, and added <code class="docutils literal notranslate"><span class="pre">CUDAGuard</span></code> + <code class="docutils literal notranslate"><span class="pre">C10_CUDA_KERNEL_LAUNCH_CHECK()</span></code> across all kernels.</p></li>
+<li><p><strong>Fixed <code class="docutils literal notranslate"><span class="pre">cu124</span></code> wheel builds</strong> — CUDA 12.4 <code class="docutils literal notranslate"><span class="pre">nvcc</span></code> now builds with GCC 13 in manylinux and enforces <code class="docutils literal notranslate"><span class="pre">TORCHFX_REQUIRE_CUDA=1</span></code> so CUDA wheel builds fail loudly if <code class="docutils literal notranslate"><span class="pre">nvcc</span></code> is unavailable.</p></li>
+</ul>
+</section>
+<section id="stability-certification-portable-json-fxg">
+<h2>Stability certification &amp; portable JSON <code class="docutils literal notranslate"><span class="pre">.fxg</span></code><a class="headerlink" href="#stability-certification-portable-json-fxg" title="Link to this heading">#</a></h2>
+<p>Every IIR/SOS filter, <code class="docutils literal notranslate"><span class="pre">FilterChain</span></code>, and DDSP <code class="docutils literal notranslate"><span class="pre">LearnableFilter</span></code> now exposes <code class="docutils literal notranslate"><span class="pre">.certify()</span></code>, running Fluxion’s Jury stability check and returning <code class="docutils literal notranslate"><span class="pre">(verdict,</span> <span class="pre">margin)</span></code>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torchfx</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">fx</span>
+
+<span class="n">chain</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="n">fx</span><span class="o">.</span><span class="n">filter</span><span class="o">.</span><span class="n">LoButterworth</span><span class="p">(</span><span class="mi">1200</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="mi">4</span><span class="p">,</span> <span class="n">fs</span><span class="o">=</span><span class="mi">48000</span><span class="p">)</span>
+    <span class="o">|</span> <span class="n">fx</span><span class="o">.</span><span class="n">filter</span><span class="o">.</span><span class="n">HiButterworth</span><span class="p">(</span><span class="mi">100</span><span class="p">,</span> <span class="n">order</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span> <span class="n">fs</span><span class="o">=</span><span class="mi">48000</span><span class="p">)</span>
+<span class="p">)</span>
+<span class="n">verdict</span><span class="p">,</span> <span class="n">margin</span> <span class="o">=</span> <span class="n">chain</span><span class="o">.</span><span class="n">certify</span><span class="p">()</span>
+<span class="n">chain</span><span class="o">.</span><span class="n">export_fxg</span><span class="p">(</span><span class="s2">&quot;eq.fxg&quot;</span><span class="p">,</span> <span class="n">fs</span><span class="o">=</span><span class="mi">48000</span><span class="p">)</span>
+</pre></div>
+</div>
+<p>Pure-SOS pipelines compile to <strong>standard Fluxion JSON <code class="docutils literal notranslate"><span class="pre">.fxg</span></code></strong> (interoperable with Fluxion’s CLI, Rust, C, and WebAssembly runtimes). Mixed pipelines (filters + reverb/dynamics) write a versioned TorchFX v2 JSON envelope (no pickle), while legacy v1 <code class="docutils literal notranslate"><span class="pre">torch.save</span></code> artifacts remain loadable with a <code class="docutils literal notranslate"><span class="pre">DeprecationWarning</span></code>.</p>
+</section>
+<section id="zero-allocation-realtime-resampling-and-8-new-effects">
+<h2>Zero-allocation realtime, resampling, and 8 new effects<a class="headerlink" href="#zero-allocation-realtime-resampling-and-8-new-effects" title="Link to this heading">#</a></h2>
+<ul class="simple">
+<li><p><strong>Multichannel <code class="docutils literal notranslate"><span class="pre">RtChain</span></code> realtime fast path</strong> — <code class="docutils literal notranslate"><span class="pre">RealtimeProcessor</span></code> now accelerates pure-SOS CPU chains via <code class="docutils literal notranslate"><span class="pre">fluxion.RtChain.from_sections(...,</span> <span class="pre">channels=C)</span></code> with pre-allocated <code class="docutils literal notranslate"><span class="pre">process_planar</span></code> buffers and click-free coefficient updates.</p></li>
+<li><p><strong>Polyphase resampling</strong> — <code class="docutils literal notranslate"><span class="pre">Wave.resample(target_fs)</span></code> delegates to <code class="docutils literal notranslate"><span class="pre">fluxion.ensure_fs</span></code> (also powering <code class="docutils literal notranslate"><span class="pre">torchfx</span> <span class="pre">convert</span> <span class="pre">--rate</span></code>).</p></li>
+<li><p><strong>8 new Fluxion-backed effects</strong> — <code class="docutils literal notranslate"><span class="pre">Chorus</span></code>, <code class="docutils literal notranslate"><span class="pre">Flanger</span></code>, <code class="docutils literal notranslate"><span class="pre">Phaser</span></code>, <code class="docutils literal notranslate"><span class="pre">Overdrive</span></code>, <code class="docutils literal notranslate"><span class="pre">Tremolo</span></code>, <code class="docutils literal notranslate"><span class="pre">PitchShift</span></code>, <code class="docutils literal notranslate"><span class="pre">TimeStretch</span></code>, and <code class="docutils literal notranslate"><span class="pre">Loudnorm</span></code> (ITU-R BS.1770 LUFS), all available in Python (<code class="docutils literal notranslate"><span class="pre">torchfx.effect</span></code>) and in the CLI <code class="docutils literal notranslate"><span class="pre">EFFECT_REGISTRY</span></code>:</p></li>
+</ul>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">import</span><span class="w"> </span><span class="nn">torchfx</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">fx</span>
+
+<span class="n">processed</span> <span class="o">=</span> <span class="p">(</span>
+    <span class="n">wave</span><span class="o">.</span><span class="n">resample</span><span class="p">(</span><span class="mi">48000</span><span class="p">)</span>
+    <span class="o">|</span> <span class="n">fx</span><span class="o">.</span><span class="n">effect</span><span class="o">.</span><span class="n">Chorus</span><span class="p">(</span><span class="n">rate</span><span class="o">=</span><span class="mf">1.5</span><span class="p">,</span> <span class="n">mix</span><span class="o">=</span><span class="mf">0.4</span><span class="p">)</span>
+    <span class="o">|</span> <span class="n">fx</span><span class="o">.</span><span class="n">effect</span><span class="o">.</span><span class="n">Overdrive</span><span class="p">(</span><span class="n">gain</span><span class="o">=</span><span class="mf">12.0</span><span class="p">,</span> <span class="n">colour</span><span class="o">=</span><span class="mf">0.2</span><span class="p">)</span>
+    <span class="o">|</span> <span class="n">fx</span><span class="o">.</span><span class="n">effect</span><span class="o">.</span><span class="n">Loudnorm</span><span class="p">(</span><span class="n">target</span><span class="o">=-</span><span class="mf">14.0</span><span class="p">,</span> <span class="n">ceiling</span><span class="o">=-</span><span class="mf">1.0</span><span class="p">)</span>
+<span class="p">)</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p><strong>Packaging &amp; CLI cleanup</strong> — relocated the CLI into <code class="docutils literal notranslate"><span class="pre">torchfx.cli</span></code>, added optional extras (<code class="docutils literal notranslate"><span class="pre">cli</span></code>, <code class="docutils literal notranslate"><span class="pre">realtime</span></code>, <code class="docutils literal notranslate"><span class="pre">all</span></code>), and hardened <code class="docutils literal notranslate"><span class="pre">StreamProcessor</span></code>, <code class="docutils literal notranslate"><span class="pre">SoundDeviceBackend</span></code>, <code class="docutils literal notranslate"><span class="pre">CudaGraphRunner</span></code>, and CLI commands (<code class="docutils literal notranslate"><span class="pre">record</span></code>, <code class="docutils literal notranslate"><span class="pre">preset</span></code>, <code class="docutils literal notranslate"><span class="pre">watch</span></code>, <code class="docutils literal notranslate"><span class="pre">repl</span></code>).</p></li>
+</ul>
+</section>
+<section id="installation">
+<h2>Installation<a class="headerlink" href="#installation" title="Link to this heading">#</a></h2>
+<p>Pure-Python CPU wheel (installs <code class="docutils literal notranslate"><span class="pre">fluxion-dsp&gt;=0.4.0</span></code> automatically):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torchfx</span><span class="o">==</span><span class="m">0</span>.10.0
+<span class="c1"># With optional CLI and realtime audio extras:</span>
+pip<span class="w"> </span>install<span class="w"> </span><span class="s2">&quot;torchfx[cli,realtime]==0.10.0&quot;</span>
+</pre></div>
+</div>
+<p>CUDA wheels from the GitHub Pages index (<code class="docutils literal notranslate"><span class="pre">cu128</span></code> or <code class="docutils literal notranslate"><span class="pre">cu124</span></code>):</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>pip<span class="w"> </span>install<span class="w"> </span>torch<span class="w"> </span>--index-url<span class="w"> </span>https://download.pytorch.org/whl/cu128
+pip<span class="w"> </span>install<span class="w"> </span><span class="nv">torchfx</span><span class="o">==</span><span class="m">0</span>.10.0<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--index-url<span class="w"> </span>https://matteospanio.github.io/torchfx/wheels/cu128/<span class="w"> </span><span class="se">\</span>
+<span class="w">    </span>--extra-index-url<span class="w"> </span>https://pypi.org/simple
+</pre></div>
+</div>
+<p>The full list of changes is in the <a class="reference external" href="https://github.com/matteospanio/torchfx/blob/master/CHANGELOG">CHANGELOG</a>; issues and feedback are welcome on <a class="reference external" href="https://github.com/matteospanio/torchfx">GitHub</a>.</p>
+</section>
+</section>
+
+<div class="section ablog__blog_comments">
+     
+<div class="section ablog__prev-next">
+  <span class="ablog__prev">
+     
+    <a href="2026-06-09-release-070.html">
+      
+      <i class="fa fa-arrow-circle-left"></i>
+      
+      <span>TorchFX 0.7.0: A Dynamics Suite, a Real Reverb, and the Edge</span>
+    </a>
+    
+  </span>
+  <span class="ablog__spacer">&nbsp;</span>
+  <span class="ablog__next">
+    
+  </span>
+</div>
+  
+</div>
+
+                </article>
+              
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item">
+<div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> On this page
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fluxion-rust-cpu-backend-pure-python-cpu-wheels">Fluxion Rust CPU backend &amp; pure-Python CPU wheels</a><ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#measured-performance-fs-48-khz-t-48-000">Measured performance (<code class="docutils literal notranslate"><span class="pre">fs</span> <span class="pre">=</span> <span class="pre">48</span> <span class="pre">kHz</span></code>, <code class="docutils literal notranslate"><span class="pre">T</span> <span class="pre">=</span> <span class="pre">48,000</span></code>)</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#df2t-iir-state-cuda-reliability">DF2T IIR state &amp; CUDA reliability</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#stability-certification-portable-json-fxg">Stability certification &amp; portable JSON <code class="docutils literal notranslate"><span class="pre">.fxg</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#zero-allocation-realtime-resampling-and-8-new-effects">Zero-allocation realtime, resampling, and 8 new effects</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#installation">Installation</a></li>
+</ul>
+  </nav></div>
+
+  <div class="sidebar-secondary-item">
+
+  
+  <div class="tocsection editthispage">
+    <a href="https://github.com/matteospanio/torchfx/edit/main/docs/source/blog/2027-01-01-release-0100.md">
+      <i class="fa-solid fa-pencil"></i>
+      
+      
+        
+          Edit on GitHub
+        
+      
+    </a>
+  </div>
+</div>
+
+  <div class="sidebar-secondary-item">
+
+  <div class="tocsection sourcelink">
+    <a href="../_sources/blog/2027-01-01-release-0100.md.txt">
+      <i class="fa-solid fa-file-lines"></i> Show Source
+    </a>
+  </div>
+</div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+          </footer>
+        
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5"></script>
+
+  <footer class="bd-footer">
+<div class="bd-footer__inner bd-page-width">
+  
+    <div class="footer-items__start">
+      
+        <div class="footer-item">
+
+  <p class="copyright">
+    
+      © Copyright 2026, Matteo Spanio.
+      <br/>
+    
+  </p>
+</div>
+      
+        <div class="footer-item">
+
+  <p class="sphinx-version">
+    Created using <a href="https://www.sphinx-doc.org/">Sphinx</a> 8.1.3.
+    <br/>
+  </p>
+</div>
+      
+    </div>
+  
+  
+  
+    <div class="footer-items__end">
+      
+        <div class="footer-item">
+<p class="theme-version">
+  <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.19.0.
+</p></div>
+      
+    </div>
+  
+</div>
+
+  </footer>
+  </body>
+</html>

@@ -7,7 +7,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>torchfx.realtime.ring_buffer &#8212; TorchFX 1 documentation</title>
+    <title>torchfx.realtime.ring_buffer &#8212; TorchFX 0.10.0 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
 
-    <script src="../../../_static/documentation_options.js?v=6f8f3740"></script>
+    <script src="../../../_static/documentation_options.js?v=7e54ce6f"></script>
     <script src="../../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/design-tabs.js?v=f930bc37"></script>
@@ -882,8 +882,6 @@ window.runMermaid = runMermaid;</script>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 
-<span class="kn">import</span><span class="w"> </span><span class="nn">math</span>
-
 <span class="kn">import</span><span class="w"> </span><span class="nn">torch</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">torch</span><span class="w"> </span><span class="kn">import</span> <span class="n">Tensor</span>
 
@@ -943,8 +941,8 @@ window.runMermaid = runMermaid;</script>
         <span class="k">if</span> <span class="n">channels</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Channels must be positive, got </span><span class="si">{</span><span class="n">channels</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
 
-        <span class="c1"># Round up to next power of 2</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_capacity</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">&lt;&lt;</span> <span class="n">math</span><span class="o">.</span><span class="n">ceil</span><span class="p">(</span><span class="n">math</span><span class="o">.</span><span class="n">log2</span><span class="p">(</span><span class="n">capacity</span><span class="p">))</span> <span class="k">if</span> <span class="n">capacity</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="k">else</span> <span class="mi">1</span>
+        <span class="c1"># Round up to next power of 2 using exact integer bit-length</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_capacity</span> <span class="o">=</span> <span class="mi">1</span> <span class="o">&lt;&lt;</span> <span class="p">(</span><span class="n">capacity</span> <span class="o">-</span> <span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">bit_length</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_channels</span> <span class="o">=</span> <span class="n">channels</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_mask</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_capacity</span> <span class="o">-</span> <span class="mi">1</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">buffer</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">channels</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_capacity</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">dtype</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">)</span>
@@ -1000,6 +998,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        &quot;&quot;&quot;</span>
         <span class="k">if</span> <span class="n">data</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
             <span class="n">data</span> <span class="o">=</span> <span class="n">data</span><span class="o">.</span><span class="n">unsqueeze</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">data</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;Expected 1D or 2D tensor, got </span><span class="si">{</span><span class="n">data</span><span class="o">.</span><span class="n">ndim</span><span class="si">}</span><span class="s2">D tensor&quot;</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="n">data</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_channels</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
@@ -1024,6 +1024,67 @@ window.runMermaid = runMermaid;</script>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_write_idx</span> <span class="o">+=</span> <span class="n">to_write</span>
         <span class="k">return</span> <span class="n">to_write</span></div>
+
+
+<div class="viewcode-block" id="TensorRingBuffer.read_into">
+<a class="viewcode-back" href="../../../api/realtime.html#torchfx.realtime.TensorRingBuffer.read_into">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">read_into</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dst</span><span class="p">:</span> <span class="n">Tensor</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Read samples into a pre-allocated buffer ``dst`` of shape ``(channels, N)``.</span>
+
+<span class="sd">        Zero-allocation variant of :meth:`read` for real-time audio paths.</span>
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="n">dst</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">2</span> <span class="ow">or</span> <span class="n">dst</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_channels</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;dst must have shape (</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_channels</span><span class="si">}</span><span class="s2">, N), got </span><span class="si">{</span><span class="nb">tuple</span><span class="p">(</span><span class="n">dst</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="n">num_samples</span> <span class="o">=</span> <span class="n">dst</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="mi">0</span>
+        <span class="n">available</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">available_read</span>
+        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">&gt;</span> <span class="n">available</span><span class="p">:</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">torchfx.realtime.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">BufferUnderrunError</span>
+
+            <span class="k">raise</span> <span class="n">BufferUnderrunError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">&quot;Requested </span><span class="si">{</span><span class="n">num_samples</span><span class="si">}</span><span class="s2"> samples but only </span><span class="si">{</span><span class="n">available</span><span class="si">}</span><span class="s2"> available&quot;</span><span class="p">,</span>
+                <span class="n">suggestion</span><span class="o">=</span><span class="s2">&quot;Reduce read size or wait for more data&quot;</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="n">read_pos</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_read_idx</span> <span class="o">&amp;</span> <span class="bp">self</span><span class="o">.</span><span class="n">_mask</span>
+        <span class="n">first_chunk</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">num_samples</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_capacity</span> <span class="o">-</span> <span class="n">read_pos</span><span class="p">)</span>
+        <span class="n">second_chunk</span> <span class="o">=</span> <span class="n">num_samples</span> <span class="o">-</span> <span class="n">first_chunk</span>
+
+        <span class="n">dst</span><span class="p">[:,</span> <span class="p">:</span><span class="n">first_chunk</span><span class="p">]</span><span class="o">.</span><span class="n">copy_</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="p">[:,</span> <span class="n">read_pos</span> <span class="p">:</span> <span class="n">read_pos</span> <span class="o">+</span> <span class="n">first_chunk</span><span class="p">])</span>
+        <span class="k">if</span> <span class="n">second_chunk</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">dst</span><span class="p">[:,</span> <span class="n">first_chunk</span><span class="p">:]</span><span class="o">.</span><span class="n">copy_</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="p">[:,</span> <span class="p">:</span><span class="n">second_chunk</span><span class="p">])</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_read_idx</span> <span class="o">+=</span> <span class="n">num_samples</span>
+        <span class="k">return</span> <span class="n">num_samples</span></div>
+
+
+<div class="viewcode-block" id="TensorRingBuffer.peek_into">
+<a class="viewcode-back" href="../../../api/realtime.html#torchfx.realtime.TensorRingBuffer.peek_into">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">peek_into</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dst</span><span class="p">:</span> <span class="n">Tensor</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Peek samples into a pre-allocated buffer ``dst`` without advancing read ptr.&quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="n">dst</span><span class="o">.</span><span class="n">ndim</span> <span class="o">!=</span> <span class="mi">2</span> <span class="ow">or</span> <span class="n">dst</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_channels</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;dst must have shape (</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_channels</span><span class="si">}</span><span class="s2">, N), got </span><span class="si">{</span><span class="nb">tuple</span><span class="p">(</span><span class="n">dst</span><span class="o">.</span><span class="n">shape</span><span class="p">)</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
+        <span class="n">num_samples</span> <span class="o">=</span> <span class="n">dst</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">return</span> <span class="mi">0</span>
+        <span class="n">available</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">available_read</span>
+        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">&gt;</span> <span class="n">available</span><span class="p">:</span>
+            <span class="kn">from</span><span class="w"> </span><span class="nn">torchfx.realtime.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">BufferUnderrunError</span>
+
+            <span class="k">raise</span> <span class="n">BufferUnderrunError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">&quot;Requested </span><span class="si">{</span><span class="n">num_samples</span><span class="si">}</span><span class="s2"> samples but only </span><span class="si">{</span><span class="n">available</span><span class="si">}</span><span class="s2"> available&quot;</span><span class="p">,</span>
+                <span class="n">suggestion</span><span class="o">=</span><span class="s2">&quot;Reduce peek size or wait for more data&quot;</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="n">read_pos</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_read_idx</span> <span class="o">&amp;</span> <span class="bp">self</span><span class="o">.</span><span class="n">_mask</span>
+        <span class="n">first_chunk</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">num_samples</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_capacity</span> <span class="o">-</span> <span class="n">read_pos</span><span class="p">)</span>
+        <span class="n">second_chunk</span> <span class="o">=</span> <span class="n">num_samples</span> <span class="o">-</span> <span class="n">first_chunk</span>
+
+        <span class="n">dst</span><span class="p">[:,</span> <span class="p">:</span><span class="n">first_chunk</span><span class="p">]</span><span class="o">.</span><span class="n">copy_</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="p">[:,</span> <span class="n">read_pos</span> <span class="p">:</span> <span class="n">read_pos</span> <span class="o">+</span> <span class="n">first_chunk</span><span class="p">])</span>
+        <span class="k">if</span> <span class="n">second_chunk</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="n">dst</span><span class="p">[:,</span> <span class="n">first_chunk</span><span class="p">:]</span><span class="o">.</span><span class="n">copy_</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="p">[:,</span> <span class="p">:</span><span class="n">second_chunk</span><span class="p">])</span>
+        <span class="k">return</span> <span class="n">num_samples</span></div>
 
 
 <div class="viewcode-block" id="TensorRingBuffer.read">
@@ -1057,27 +1118,12 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        50</span>
 
 <span class="sd">        &quot;&quot;&quot;</span>
-        <span class="n">available</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">available_read</span>
-        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">&gt;</span> <span class="n">available</span><span class="p">:</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torchfx.realtime.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">BufferUnderrunError</span>
-
-            <span class="k">raise</span> <span class="n">BufferUnderrunError</span><span class="p">(</span>
-                <span class="sa">f</span><span class="s2">&quot;Requested </span><span class="si">{</span><span class="n">num_samples</span><span class="si">}</span><span class="s2"> samples but only </span><span class="si">{</span><span class="n">available</span><span class="si">}</span><span class="s2"> available&quot;</span><span class="p">,</span>
-                <span class="n">suggestion</span><span class="o">=</span><span class="s2">&quot;Reduce read size or wait for more data&quot;</span><span class="p">,</span>
-            <span class="p">)</span>
-
-        <span class="n">read_pos</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_read_idx</span> <span class="o">&amp;</span> <span class="bp">self</span><span class="o">.</span><span class="n">_mask</span>
-        <span class="n">first_chunk</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">num_samples</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_capacity</span> <span class="o">-</span> <span class="n">read_pos</span><span class="p">)</span>
-        <span class="n">second_chunk</span> <span class="o">=</span> <span class="n">num_samples</span> <span class="o">-</span> <span class="n">first_chunk</span>
-
+        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;num_samples must be non-negative, got </span><span class="si">{</span><span class="n">num_samples</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
         <span class="n">result</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_channels</span><span class="p">,</span> <span class="n">num_samples</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="o">.</span><span class="n">device</span>
         <span class="p">)</span>
-        <span class="n">result</span><span class="p">[:,</span> <span class="p">:</span><span class="n">first_chunk</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="p">[:,</span> <span class="n">read_pos</span> <span class="p">:</span> <span class="n">read_pos</span> <span class="o">+</span> <span class="n">first_chunk</span><span class="p">]</span>
-        <span class="k">if</span> <span class="n">second_chunk</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="n">result</span><span class="p">[:,</span> <span class="n">first_chunk</span><span class="p">:]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="p">[:,</span> <span class="p">:</span><span class="n">second_chunk</span><span class="p">]</span>
-
-        <span class="bp">self</span><span class="o">.</span><span class="n">_read_idx</span> <span class="o">+=</span> <span class="n">num_samples</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">read_into</span><span class="p">(</span><span class="n">result</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">result</span></div>
 
 
@@ -1105,26 +1151,12 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            If fewer samples are available than requested.</span>
 
 <span class="sd">        &quot;&quot;&quot;</span>
-        <span class="n">available</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">available_read</span>
-        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">&gt;</span> <span class="n">available</span><span class="p">:</span>
-            <span class="kn">from</span><span class="w"> </span><span class="nn">torchfx.realtime.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">BufferUnderrunError</span>
-
-            <span class="k">raise</span> <span class="n">BufferUnderrunError</span><span class="p">(</span>
-                <span class="sa">f</span><span class="s2">&quot;Requested </span><span class="si">{</span><span class="n">num_samples</span><span class="si">}</span><span class="s2"> samples but only </span><span class="si">{</span><span class="n">available</span><span class="si">}</span><span class="s2"> available&quot;</span><span class="p">,</span>
-                <span class="n">suggestion</span><span class="o">=</span><span class="s2">&quot;Reduce peek size or wait for more data&quot;</span><span class="p">,</span>
-            <span class="p">)</span>
-
-        <span class="n">read_pos</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_read_idx</span> <span class="o">&amp;</span> <span class="bp">self</span><span class="o">.</span><span class="n">_mask</span>
-        <span class="n">first_chunk</span> <span class="o">=</span> <span class="nb">min</span><span class="p">(</span><span class="n">num_samples</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_capacity</span> <span class="o">-</span> <span class="n">read_pos</span><span class="p">)</span>
-        <span class="n">second_chunk</span> <span class="o">=</span> <span class="n">num_samples</span> <span class="o">-</span> <span class="n">first_chunk</span>
-
+        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;num_samples must be non-negative, got </span><span class="si">{</span><span class="n">num_samples</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
         <span class="n">result</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">empty</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_channels</span><span class="p">,</span> <span class="n">num_samples</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="o">.</span><span class="n">dtype</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="o">.</span><span class="n">device</span>
         <span class="p">)</span>
-        <span class="n">result</span><span class="p">[:,</span> <span class="p">:</span><span class="n">first_chunk</span><span class="p">]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="p">[:,</span> <span class="n">read_pos</span> <span class="p">:</span> <span class="n">read_pos</span> <span class="o">+</span> <span class="n">first_chunk</span><span class="p">]</span>
-        <span class="k">if</span> <span class="n">second_chunk</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
-            <span class="n">result</span><span class="p">[:,</span> <span class="n">first_chunk</span><span class="p">:]</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">buffer</span><span class="p">[:,</span> <span class="p">:</span><span class="n">second_chunk</span><span class="p">]</span>
-
+        <span class="bp">self</span><span class="o">.</span><span class="n">peek_into</span><span class="p">(</span><span class="n">result</span><span class="p">)</span>
         <span class="k">return</span> <span class="n">result</span></div>
 
 
@@ -1147,6 +1179,8 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">            If advancing would go past the write pointer.</span>
 
 <span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="n">num_samples</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">&quot;num_samples must be non-negative, got </span><span class="si">{</span><span class="n">num_samples</span><span class="si">}</span><span class="s2">&quot;</span><span class="p">)</span>
         <span class="k">if</span> <span class="n">num_samples</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">available_read</span><span class="p">:</span>
             <span class="kn">from</span><span class="w"> </span><span class="nn">torchfx.realtime.exceptions</span><span class="w"> </span><span class="kn">import</span> <span class="n">BufferUnderrunError</span>
 

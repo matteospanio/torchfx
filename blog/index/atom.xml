@@ -2,10 +2,146 @@
 <feed xmlns="http://www.w3.org/2005/Atom" xml:lang="en">
   <id>https://matteospanio.github.io/torchfx/</id>
   <title>TorchFX Blog</title>
-  <updated>2026-11-07T11:14:20.956647+00:00</updated>
+  <updated>2027-01-01T09:37:37.457700+00:00</updated>
   <link href="https://matteospanio.github.io/torchfx/"/>
   <link href="https://matteospanio.github.io/torchfx/blog/index/atom.xml" rel="self"/>
   <generator uri="https://ablog.readthedocs.io/" version="0.11.12">ABlog</generator>
+  <entry>
+    <id>https://matteospanio.github.io/torchfx/blog/2027-01-01-release-0100.html</id>
+    <title>TorchFX 0.10.0: Fluxion Rust CPU Backend, Pure-Python CPU Wheels, and Deep Ecosystem Integration</title>
+    <updated>2027-01-01T00:00:00+00:00</updated>
+    <author>
+      <name>Matteo Spanio</name>
+    </author>
+    <content type="html">&lt;section id="torchfx-0-10-0-fluxion-rust-cpu-backend-pure-python-cpu-wheels-and-deep-ecosystem-integration"&gt;
+
+&lt;p&gt;&lt;strong&gt;TorchFX 0.10.0&lt;/strong&gt; is the biggest architectural step toward v1.0: all CPU native DSP kernels are now powered by &lt;a class="reference external" href="https://github.com/matteospanio/fluxion"&gt;&lt;strong&gt;fluxion-dsp&lt;/strong&gt;&lt;/a&gt; (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;&amp;gt;=0.4.0&lt;/span&gt;&lt;/code&gt;), our framework-independent Rust DSP engine shipped as a pre-built &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;abi3&lt;/span&gt;&lt;/code&gt; wheel. The result is &lt;strong&gt;pure-Python CPU wheels (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;py3-none-any&lt;/span&gt;&lt;/code&gt;)&lt;/strong&gt; with zero &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;libtorch&lt;/span&gt;&lt;/code&gt; C++ ABI breakage, up to &lt;strong&gt;7.35× faster multichannel CPU IIR filtering&lt;/strong&gt; via AVX2 8×8 register-transpose SIMD, unified Direct Form II Transposed (DF2T) state across CPU and CUDA, stability certification, portable JSON &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;.fxg&lt;/span&gt;&lt;/code&gt; graphs, zero-allocation realtime SOS processing, polyphase resampling, and &lt;strong&gt;8 new effects&lt;/strong&gt;.&lt;/p&gt;
+&lt;section id="fluxion-rust-cpu-backend-pure-python-cpu-wheels"&gt;
+&lt;h2&gt;Fluxion Rust CPU backend &amp;amp; pure-Python CPU wheels&lt;/h2&gt;
+&lt;p&gt;Previously, every TorchFX CPU wheel compiled a C++ extension linked against &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;libtorch&lt;/span&gt;&lt;/code&gt;, meaning a PyTorch upgrade could break ABI compatibility and every Python version/OS needed its own compiled binary.&lt;/p&gt;
+&lt;p&gt;In 0.10.0, all six CPU C++ kernels (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;iir&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;delay&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;compressor&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;expander&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;limiter&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;reverb&lt;/span&gt;&lt;/code&gt;) have been retired in favour of zero-copy NumPy ↔ PyTorch dispatch into &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;fluxion-dsp&lt;/span&gt;&lt;/code&gt;:&lt;/p&gt;
+&lt;ul class="simple"&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;Pure-Python CPU wheels (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;py3-none-any&lt;/span&gt;&lt;/code&gt;)&lt;/strong&gt; — one universal wheel covers Python 3.10–3.14 on Linux, macOS, and Windows with no C++ compiler or &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;libtorch&lt;/span&gt;&lt;/code&gt; ABI coupling.&lt;/p&gt;&lt;/li&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;Optional CUDA extension (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;torchfx_ext&lt;/span&gt;&lt;/code&gt;)&lt;/strong&gt; — compiled only for CUDA builds (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;cu124&lt;/span&gt;&lt;/code&gt; and &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;cu128&lt;/span&gt;&lt;/code&gt;). Check availability at runtime with &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;torchfx.is_cuda_extension_available()&lt;/span&gt;&lt;/code&gt;.&lt;/p&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;section id="measured-performance-fs-48-khz-t-48-000"&gt;
+&lt;h3&gt;Measured performance (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;fs&lt;/span&gt; &lt;span class="pre"&gt;=&lt;/span&gt; &lt;span class="pre"&gt;48&lt;/span&gt; &lt;span class="pre"&gt;kHz&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;T&lt;/span&gt; &lt;span class="pre"&gt;=&lt;/span&gt; &lt;span class="pre"&gt;48,000&lt;/span&gt;&lt;/code&gt;)&lt;/h3&gt;
+&lt;p&gt;Measured on an x86-64 workstation with an NVIDIA RTX 3070 (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;sm_86&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;nvcc&lt;/span&gt; &lt;span class="pre"&gt;12.4&lt;/span&gt;&lt;/code&gt;):&lt;/p&gt;
+&lt;div class="pst-scrollable-table-container"&gt;&lt;table class="table"&gt;
+&lt;thead&gt;
+&lt;tr class="row-odd"&gt;&lt;th class="head"&gt;&lt;p&gt;Workload&lt;/p&gt;&lt;/th&gt;
+&lt;th class="head text-right"&gt;&lt;p&gt;Previous C++ CPU&lt;/p&gt;&lt;/th&gt;
+&lt;th class="head text-right"&gt;&lt;p&gt;0.10.0 Fluxion CPU&lt;/p&gt;&lt;/th&gt;
+&lt;th class="head text-right"&gt;&lt;p&gt;0.10.0 RTX 3070 CUDA&lt;/p&gt;&lt;/th&gt;
+&lt;/tr&gt;
+&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr class="row-even"&gt;&lt;td&gt;&lt;p&gt;&lt;strong&gt;SOS &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;K=8,&lt;/span&gt; &lt;span class="pre"&gt;C=2&lt;/span&gt;&lt;/code&gt;&lt;/strong&gt;&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;1.133 ms&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;&lt;strong&gt;1.105 ms&lt;/strong&gt;&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;0.236 ms&lt;/p&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr class="row-odd"&gt;&lt;td&gt;&lt;p&gt;&lt;strong&gt;SOS &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;K=8,&lt;/span&gt; &lt;span class="pre"&gt;C=16&lt;/span&gt;&lt;/code&gt;&lt;/strong&gt;&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;8.966 ms&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;&lt;strong&gt;1.219 ms&lt;/strong&gt; (&lt;strong&gt;7.35×&lt;/strong&gt;)&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;1.218 ms&lt;/p&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr class="row-even"&gt;&lt;td&gt;&lt;p&gt;&lt;strong&gt;Compressor &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;C=2&lt;/span&gt;&lt;/code&gt;&lt;/strong&gt;&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;0.950 ms&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;&lt;strong&gt;0.966 ms&lt;/strong&gt;&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;—&lt;/p&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr class="row-odd"&gt;&lt;td&gt;&lt;p&gt;&lt;strong&gt;Limiter &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;C=2&lt;/span&gt;&lt;/code&gt;&lt;/strong&gt; (O(T) deque)&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;0.978 ms&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;&lt;strong&gt;0.747 ms&lt;/strong&gt; (&lt;strong&gt;1.31×&lt;/strong&gt;)&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;—&lt;/p&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr class="row-even"&gt;&lt;td&gt;&lt;p&gt;&lt;strong&gt;Reverb &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;C=2&lt;/span&gt;&lt;/code&gt;&lt;/strong&gt;&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;0.954 ms&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;&lt;strong&gt;0.708 ms&lt;/strong&gt; (&lt;strong&gt;1.35×&lt;/strong&gt;)&lt;/p&gt;&lt;/td&gt;
+&lt;td class="text-right"&gt;&lt;p&gt;—&lt;/p&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/tbody&gt;
+&lt;/table&gt;
+&lt;/div&gt;
+&lt;p&gt;At 16 channels, Fluxion’s stateful AVX2 8×8 register-transpose kernel + Rayon matches an RTX 3070 on 1-second 48 kHz audio.&lt;/p&gt;
+&lt;/section&gt;
+&lt;/section&gt;
+&lt;section id="df2t-iir-state-cuda-reliability"&gt;
+&lt;h2&gt;DF2T IIR state &amp;amp; CUDA reliability&lt;/h2&gt;
+&lt;ul class="simple"&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;Unified DF2T internal state&lt;/strong&gt; (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;[C,&lt;/span&gt; &lt;span class="pre"&gt;2]&lt;/span&gt;&lt;/code&gt; / &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;[K,&lt;/span&gt; &lt;span class="pre"&gt;C,&lt;/span&gt; &lt;span class="pre"&gt;2]&lt;/span&gt;&lt;/code&gt;) across CPU and CUDA halves filter state memory, eliminates cross-tile input lookback in the CUDA parallel scan, and aligns 1:1 with &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;fluxion-dsp&lt;/span&gt;&lt;/code&gt;.&lt;/p&gt;&lt;/li&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;CUDA kernel hardening&lt;/strong&gt; — fixed cross-SM coherency in the decoupled-lookback parallel scan with PTX GPU-scope acquire/release loads/stores, added a single-launch device-resident &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;fused_sos_sequential_kernel&lt;/span&gt;&lt;/code&gt;, replaced &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;-ffast-math&lt;/span&gt;&lt;/code&gt; with IEEE-safe flags, and added &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;CUDAGuard&lt;/span&gt;&lt;/code&gt; + &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;C10_CUDA_KERNEL_LAUNCH_CHECK()&lt;/span&gt;&lt;/code&gt; across all kernels.&lt;/p&gt;&lt;/li&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;Fixed &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;cu124&lt;/span&gt;&lt;/code&gt; wheel builds&lt;/strong&gt; — CUDA 12.4 &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;nvcc&lt;/span&gt;&lt;/code&gt; now builds with GCC 13 in manylinux and enforces &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;TORCHFX_REQUIRE_CUDA=1&lt;/span&gt;&lt;/code&gt; so CUDA wheel builds fail loudly if &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;nvcc&lt;/span&gt;&lt;/code&gt; is unavailable.&lt;/p&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/section&gt;
+&lt;section id="stability-certification-portable-json-fxg"&gt;
+&lt;h2&gt;Stability certification &amp;amp; portable JSON &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;.fxg&lt;/span&gt;&lt;/code&gt;&lt;/h2&gt;
+&lt;p&gt;Every IIR/SOS filter, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;FilterChain&lt;/span&gt;&lt;/code&gt;, and DDSP &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;LearnableFilter&lt;/span&gt;&lt;/code&gt; now exposes &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;.certify()&lt;/span&gt;&lt;/code&gt;, running Fluxion’s Jury stability check and returning &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;(verdict,&lt;/span&gt; &lt;span class="pre"&gt;margin)&lt;/span&gt;&lt;/code&gt;:&lt;/p&gt;
+&lt;div class="highlight-python notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="kn"&gt;import&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nn"&gt;torchfx&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;as&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nn"&gt;fx&lt;/span&gt;
+
+&lt;span class="n"&gt;chain&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="p"&gt;(&lt;/span&gt;
+    &lt;span class="n"&gt;fx&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;filter&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;LoButterworth&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="mi"&gt;1200&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;order&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mi"&gt;4&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;fs&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mi"&gt;48000&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;
+    &lt;span class="o"&gt;|&lt;/span&gt; &lt;span class="n"&gt;fx&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;filter&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;HiButterworth&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="mi"&gt;100&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;order&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mi"&gt;2&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;fs&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mi"&gt;48000&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;
+&lt;span class="p"&gt;)&lt;/span&gt;
+&lt;span class="n"&gt;verdict&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;margin&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="n"&gt;chain&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;certify&lt;/span&gt;&lt;span class="p"&gt;()&lt;/span&gt;
+&lt;span class="n"&gt;chain&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;export_fxg&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;eq.fxg&amp;quot;&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;fs&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mi"&gt;48000&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;
+&lt;/pre&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;Pure-SOS pipelines compile to &lt;strong&gt;standard Fluxion JSON &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;.fxg&lt;/span&gt;&lt;/code&gt;&lt;/strong&gt; (interoperable with Fluxion’s CLI, Rust, C, and WebAssembly runtimes). Mixed pipelines (filters + reverb/dynamics) write a versioned TorchFX v2 JSON envelope (no pickle), while legacy v1 &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;torch.save&lt;/span&gt;&lt;/code&gt; artifacts remain loadable with a &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;DeprecationWarning&lt;/span&gt;&lt;/code&gt;.&lt;/p&gt;
+&lt;/section&gt;
+&lt;section id="zero-allocation-realtime-resampling-and-8-new-effects"&gt;
+&lt;h2&gt;Zero-allocation realtime, resampling, and 8 new effects&lt;/h2&gt;
+&lt;ul class="simple"&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;Multichannel &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;RtChain&lt;/span&gt;&lt;/code&gt; realtime fast path&lt;/strong&gt; — &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;RealtimeProcessor&lt;/span&gt;&lt;/code&gt; now accelerates pure-SOS CPU chains via &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;fluxion.RtChain.from_sections(...,&lt;/span&gt; &lt;span class="pre"&gt;channels=C)&lt;/span&gt;&lt;/code&gt; with pre-allocated &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;process_planar&lt;/span&gt;&lt;/code&gt; buffers and click-free coefficient updates.&lt;/p&gt;&lt;/li&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;Polyphase resampling&lt;/strong&gt; — &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;Wave.resample(target_fs)&lt;/span&gt;&lt;/code&gt; delegates to &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;fluxion.ensure_fs&lt;/span&gt;&lt;/code&gt; (also powering &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;torchfx&lt;/span&gt; &lt;span class="pre"&gt;convert&lt;/span&gt; &lt;span class="pre"&gt;--rate&lt;/span&gt;&lt;/code&gt;).&lt;/p&gt;&lt;/li&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;8 new Fluxion-backed effects&lt;/strong&gt; — &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;Chorus&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;Flanger&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;Phaser&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;Overdrive&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;Tremolo&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;PitchShift&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;TimeStretch&lt;/span&gt;&lt;/code&gt;, and &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;Loudnorm&lt;/span&gt;&lt;/code&gt; (ITU-R BS.1770 LUFS), all available in Python (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;torchfx.effect&lt;/span&gt;&lt;/code&gt;) and in the CLI &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;EFFECT_REGISTRY&lt;/span&gt;&lt;/code&gt;:&lt;/p&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;div class="highlight-python notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="kn"&gt;import&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nn"&gt;torchfx&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="k"&gt;as&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nn"&gt;fx&lt;/span&gt;
+
+&lt;span class="n"&gt;processed&lt;/span&gt; &lt;span class="o"&gt;=&lt;/span&gt; &lt;span class="p"&gt;(&lt;/span&gt;
+    &lt;span class="n"&gt;wave&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;resample&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="mi"&gt;48000&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;
+    &lt;span class="o"&gt;|&lt;/span&gt; &lt;span class="n"&gt;fx&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;effect&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;Chorus&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="n"&gt;rate&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mf"&gt;1.5&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;mix&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mf"&gt;0.4&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;
+    &lt;span class="o"&gt;|&lt;/span&gt; &lt;span class="n"&gt;fx&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;effect&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;Overdrive&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="n"&gt;gain&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mf"&gt;12.0&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;colour&lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="mf"&gt;0.2&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;
+    &lt;span class="o"&gt;|&lt;/span&gt; &lt;span class="n"&gt;fx&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;effect&lt;/span&gt;&lt;span class="o"&gt;.&lt;/span&gt;&lt;span class="n"&gt;Loudnorm&lt;/span&gt;&lt;span class="p"&gt;(&lt;/span&gt;&lt;span class="n"&gt;target&lt;/span&gt;&lt;span class="o"&gt;=-&lt;/span&gt;&lt;span class="mf"&gt;14.0&lt;/span&gt;&lt;span class="p"&gt;,&lt;/span&gt; &lt;span class="n"&gt;ceiling&lt;/span&gt;&lt;span class="o"&gt;=-&lt;/span&gt;&lt;span class="mf"&gt;1.0&lt;/span&gt;&lt;span class="p"&gt;)&lt;/span&gt;
+&lt;span class="p"&gt;)&lt;/span&gt;
+&lt;/pre&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;ul class="simple"&gt;
+&lt;li&gt;&lt;p&gt;&lt;strong&gt;Packaging &amp;amp; CLI cleanup&lt;/strong&gt; — relocated the CLI into &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;torchfx.cli&lt;/span&gt;&lt;/code&gt;, added optional extras (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;cli&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;realtime&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;all&lt;/span&gt;&lt;/code&gt;), and hardened &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;StreamProcessor&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;SoundDeviceBackend&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;CudaGraphRunner&lt;/span&gt;&lt;/code&gt;, and CLI commands (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;record&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;preset&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;watch&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;repl&lt;/span&gt;&lt;/code&gt;).&lt;/p&gt;&lt;/li&gt;
+&lt;/ul&gt;
+&lt;/section&gt;
+&lt;section id="installation"&gt;
+&lt;h2&gt;Installation&lt;/h2&gt;
+&lt;p&gt;Pure-Python CPU wheel (installs &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;fluxion-dsp&amp;gt;=0.4.0&lt;/span&gt;&lt;/code&gt; automatically):&lt;/p&gt;
+&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;pip&lt;span class="w"&gt; &lt;/span&gt;install&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nv"&gt;torchfx&lt;/span&gt;&lt;span class="o"&gt;==&lt;/span&gt;&lt;span class="m"&gt;0&lt;/span&gt;.10.0
+&lt;span class="c1"&gt;# With optional CLI and realtime audio extras:&lt;/span&gt;
+pip&lt;span class="w"&gt; &lt;/span&gt;install&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;torchfx[cli,realtime]==0.10.0&amp;quot;&lt;/span&gt;
+&lt;/pre&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;CUDA wheels from the GitHub Pages index (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;cu128&lt;/span&gt;&lt;/code&gt; or &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;cu124&lt;/span&gt;&lt;/code&gt;):&lt;/p&gt;
+&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;pip&lt;span class="w"&gt; &lt;/span&gt;install&lt;span class="w"&gt; &lt;/span&gt;torch&lt;span class="w"&gt; &lt;/span&gt;--index-url&lt;span class="w"&gt; &lt;/span&gt;https://download.pytorch.org/whl/cu128
+pip&lt;span class="w"&gt; &lt;/span&gt;install&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="nv"&gt;torchfx&lt;/span&gt;&lt;span class="o"&gt;==&lt;/span&gt;&lt;span class="m"&gt;0&lt;/span&gt;.10.0&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
+&lt;span class="w"&gt;    &lt;/span&gt;--index-url&lt;span class="w"&gt; &lt;/span&gt;https://matteospanio.github.io/torchfx/wheels/cu128/&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
+&lt;span class="w"&gt;    &lt;/span&gt;--extra-index-url&lt;span class="w"&gt; &lt;/span&gt;https://pypi.org/simple
+&lt;/pre&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;p&gt;The full list of changes is in the &lt;a class="reference external" href="https://github.com/matteospanio/torchfx/blob/master/CHANGELOG"&gt;CHANGELOG&lt;/a&gt;; issues and feedback are welcome on &lt;a class="reference external" href="https://github.com/matteospanio/torchfx"&gt;GitHub&lt;/a&gt;.&lt;/p&gt;
+&lt;/section&gt;
+&lt;/section&gt;
+</content>
+    <link href="https://matteospanio.github.io/torchfx/blog/2027-01-01-release-0100.html"/>
+    <summary>TorchFX 0.10.0 is the biggest architectural step toward v1.0: all CPU native DSP kernels are now powered by fluxion-dsp (&gt;=0.4.0), our framework-independent Rust DSP engine shipped as a pre-built abi3 wheel. The result is pure-Python CPU wheels (py3-none-any) with zero libtorch C++ ABI breakage, up to 7.35× faster multichannel CPU IIR filtering via AVX2 8×8 register-transpose SIMD, unified Direct Form II Transposed (DF2T) state across CPU and CUDA, stability certification, portable JSON .fxg graphs, zero-allocation realtime SOS processing, polyphase resampling, and 8 new effects.</summary>
+    <category term="cli" label="cli"/>
+    <category term="cuda" label="cuda"/>
+    <category term="effects" label="effects"/>
+    <category term="fluxion" label="fluxion"/>
+    <category term="performance" label="performance"/>
+    <category term="realtime" label="realtime"/>
+    <category term="release" label="release"/>
+    <category term="rust" label="rust"/>
+    <published>2027-01-01T00:00:00+00:00</published>
+  </entry>
   <entry>
     <id>https://matteospanio.github.io/torchfx/blog/2026-06-09-release-070.html</id>
     <title>TorchFX 0.7.0: A Dynamics Suite, a Real Reverb, and the Edge</title>
@@ -1243,264 +1379,5 @@ uv&lt;span class="w"&gt; &lt;/span&gt;run&lt;span class="w"&gt; &lt;/span&gt;pyt
     <category term="performance" label="performance"/>
     <category term="release" label="release"/>
     <published>2026-03-27T00:00:00+00:00</published>
-  </entry>
-  <entry>
-    <id>https://matteospanio.github.io/torchfx/blog/2026-02-15-cli-interface.html</id>
-    <title>TorchFX CLI: GPU-Accelerated Audio Processing from the Terminal</title>
-    <updated>2026-02-15T00:00:00+00:00</updated>
-    <author>
-      <name>Matteo Spanio</name>
-    </author>
-    <content type="html">&lt;section id="torchfx-cli-gpu-accelerated-audio-processing-from-the-terminal"&gt;
-
-&lt;p&gt;One of the most requested features for TorchFX has finally arrived: a &lt;strong&gt;full-featured command-line interface&lt;/strong&gt; that brings GPU-accelerated audio processing directly to your terminal. Whether you’re a music producer, sound designer, or audio engineer, the new &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;torchfx&lt;/span&gt;&lt;/code&gt; CLI tool streamlines your workflow with familiar commands and powerful new capabilities.&lt;/p&gt;
-&lt;section id="from-library-to-tool"&gt;
-&lt;h2&gt;From Library to Tool&lt;/h2&gt;
-&lt;p&gt;While TorchFX started as a Python library for audio DSP research, we recognized that many users need quick, scriptable audio processing without writing Python code. The CLI bridges this gap, offering:&lt;/p&gt;
-&lt;ul class="simple"&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Sox-compatible commands&lt;/strong&gt; for easy migration from existing workflows&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;GPU acceleration&lt;/strong&gt; for batch processing hundreds of files&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Unix pipe support&lt;/strong&gt; for integrating with existing audio pipelines&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;TOML configuration files&lt;/strong&gt; for reproducible effect chains&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Preset management&lt;/strong&gt; for reusable processing templates&lt;/p&gt;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/section&gt;
-&lt;section id="core-commands"&gt;
-&lt;h2&gt;Core Commands&lt;/h2&gt;
-&lt;section id="process-audio-files"&gt;
-&lt;h3&gt;Process Audio Files&lt;/h3&gt;
-&lt;p&gt;The &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;process&lt;/span&gt;&lt;/code&gt; command is your workhorse for applying effects:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="c1"&gt;# Single file with effects&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;process&lt;span class="w"&gt; &lt;/span&gt;input.wav&lt;span class="w"&gt; &lt;/span&gt;output.wav&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;normalize&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;reverb:decay=0.6,mix=0.3&amp;quot;&lt;/span&gt;
-
-&lt;span class="c1"&gt;# Batch processing with GPU acceleration&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;process&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;*.wav&amp;quot;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;--output-dir&lt;span class="w"&gt; &lt;/span&gt;./mastered/&lt;span class="w"&gt; &lt;/span&gt;--device&lt;span class="w"&gt; &lt;/span&gt;cuda&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;normalize
-
-&lt;span class="c1"&gt;# Unix pipes for integration&lt;/span&gt;
-cat&lt;span class="w"&gt; &lt;/span&gt;raw.wav&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;|&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;process&lt;span class="w"&gt; &lt;/span&gt;-&lt;span class="w"&gt; &lt;/span&gt;-&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;normalize&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="p"&gt;|&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;aplay
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;The effect syntax is intuitive: &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;name:param1=val1,param2=val2&lt;/span&gt;&lt;/code&gt;. With 30+ built-in effects and filters registered (from &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;gain&lt;/span&gt;&lt;/code&gt; to &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;parametriceq&lt;/span&gt;&lt;/code&gt;), you have a complete DSP toolkit at your fingertips.&lt;/p&gt;
-&lt;/section&gt;
-&lt;section id="file-information"&gt;
-&lt;h3&gt;File Information&lt;/h3&gt;
-&lt;p&gt;Quickly inspect audio metadata with rich table output:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;info&lt;span class="w"&gt; &lt;/span&gt;recording.wav
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;This displays sample rate, channels, duration, encoding, and file size in a clean, formatted table — perfect for scripts that need to validate audio properties.&lt;/p&gt;
-&lt;/section&gt;
-&lt;section id="playback-recording"&gt;
-&lt;h3&gt;Playback &amp;amp; Recording&lt;/h3&gt;
-&lt;p&gt;Preview your processing with direct playback:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="c1"&gt;# Play with effects applied on-the-fly&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;play&lt;span class="w"&gt; &lt;/span&gt;song.wav&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;normalize&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;reverb:decay=0.4&amp;quot;&lt;/span&gt;
-
-&lt;span class="c1"&gt;# Record from microphone&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;record&lt;span class="w"&gt; &lt;/span&gt;output.wav&lt;span class="w"&gt; &lt;/span&gt;--duration&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;10&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;-r&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;48000&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;-C&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;2&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;Both commands require the optional &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;sounddevice&lt;/span&gt;&lt;/code&gt; package (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;pip&lt;/span&gt; &lt;span class="pre"&gt;install&lt;/span&gt; &lt;span class="pre"&gt;torchfx[realtime]&lt;/span&gt;&lt;/code&gt;), giving you instant audio I/O without leaving the terminal.&lt;/p&gt;
-&lt;/section&gt;
-&lt;/section&gt;
-&lt;section id="sox-compatible-commands"&gt;
-&lt;h2&gt;Sox-Compatible Commands&lt;/h2&gt;
-&lt;p&gt;For users migrating from SoX or needing familiar tools, we’ve implemented a subset of sox commands with GPU acceleration:&lt;/p&gt;
-&lt;section id="convert"&gt;
-&lt;h3&gt;Convert&lt;/h3&gt;
-&lt;p&gt;Format, sample rate, and channel conversion:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;convert&lt;span class="w"&gt; &lt;/span&gt;input.wav&lt;span class="w"&gt; &lt;/span&gt;output.flac
-torchfx&lt;span class="w"&gt; &lt;/span&gt;convert&lt;span class="w"&gt; &lt;/span&gt;hi-res.wav&lt;span class="w"&gt; &lt;/span&gt;cd-quality.wav&lt;span class="w"&gt; &lt;/span&gt;-r&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;44100&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;-b&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;16&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;convert&lt;span class="w"&gt; &lt;/span&gt;stereo.wav&lt;span class="w"&gt; &lt;/span&gt;mono.wav&lt;span class="w"&gt; &lt;/span&gt;--channels&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;1&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;/section&gt;
-&lt;section id="trim"&gt;
-&lt;h3&gt;Trim&lt;/h3&gt;
-&lt;p&gt;Extract time ranges with precision:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;trim&lt;span class="w"&gt; &lt;/span&gt;input.wav&lt;span class="w"&gt; &lt;/span&gt;clip.wav&lt;span class="w"&gt; &lt;/span&gt;--start&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;1&lt;/span&gt;.5&lt;span class="w"&gt; &lt;/span&gt;--end&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;4&lt;/span&gt;.0
-torchfx&lt;span class="w"&gt; &lt;/span&gt;trim&lt;span class="w"&gt; &lt;/span&gt;long.wav&lt;span class="w"&gt; &lt;/span&gt;first-30s.wav&lt;span class="w"&gt; &lt;/span&gt;--duration&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="m"&gt;30&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;/section&gt;
-&lt;section id="concat"&gt;
-&lt;h3&gt;Concat&lt;/h3&gt;
-&lt;p&gt;Join multiple files seamlessly:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;concat&lt;span class="w"&gt; &lt;/span&gt;part1.wav&lt;span class="w"&gt; &lt;/span&gt;part2.wav&lt;span class="w"&gt; &lt;/span&gt;part3.wav&lt;span class="w"&gt; &lt;/span&gt;-o&lt;span class="w"&gt; &lt;/span&gt;full.wav
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;/section&gt;
-&lt;section id="stats"&gt;
-&lt;h3&gt;Stats&lt;/h3&gt;
-&lt;p&gt;Analyze signal characteristics:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;stats&lt;span class="w"&gt; &lt;/span&gt;recording.wav
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;Get detailed statistics including peak/RMS levels in dBFS, crest factor, DC offset, dynamic range, and per-channel breakdowns — all in a beautifully formatted table.&lt;/p&gt;
-&lt;/section&gt;
-&lt;/section&gt;
-&lt;section id="configuration-files-presets"&gt;
-&lt;h2&gt;Configuration Files &amp;amp; Presets&lt;/h2&gt;
-&lt;p&gt;For complex effect chains, TOML configuration files provide reproducibility:&lt;/p&gt;
-&lt;div class="highlight-toml notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="c1"&gt;# mastering.toml&lt;/span&gt;
-&lt;span class="n"&gt;device&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;cuda&amp;quot;&lt;/span&gt;
-
-&lt;span class="k"&gt;[[effects]]&lt;/span&gt;
-&lt;span class="n"&gt;name&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;normalize&amp;quot;&lt;/span&gt;
-&lt;span class="n"&gt;peak&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="mf"&gt;0.9&lt;/span&gt;
-
-&lt;span class="k"&gt;[[effects]]&lt;/span&gt;
-&lt;span class="n"&gt;name&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;parametriceq&amp;quot;&lt;/span&gt;
-&lt;span class="n"&gt;frequency&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="mi"&gt;2000&lt;/span&gt;
-&lt;span class="n"&gt;q&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="mf"&gt;1.5&lt;/span&gt;
-&lt;span class="n"&gt;gain&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="mi"&gt;3&lt;/span&gt;
-
-&lt;span class="k"&gt;[[effects]]&lt;/span&gt;
-&lt;span class="n"&gt;name&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;reverb&amp;quot;&lt;/span&gt;
-&lt;span class="n"&gt;decay&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="mf"&gt;0.5&lt;/span&gt;
-&lt;span class="n"&gt;mix&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="o"&gt;=&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="mf"&gt;0.15&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;Use it with any command:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;process&lt;span class="w"&gt; &lt;/span&gt;input.wav&lt;span class="w"&gt; &lt;/span&gt;output.wav&lt;span class="w"&gt; &lt;/span&gt;--config&lt;span class="w"&gt; &lt;/span&gt;mastering.toml
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;section id="preset-management"&gt;
-&lt;h3&gt;Preset Management&lt;/h3&gt;
-&lt;p&gt;Save and reuse your favorite chains:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="c1"&gt;# Save a preset&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;preset&lt;span class="w"&gt; &lt;/span&gt;save&lt;span class="w"&gt; &lt;/span&gt;mastering&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;normalize&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;reverb:decay=0.5,mix=0.2&amp;quot;&lt;/span&gt;
-
-&lt;span class="c1"&gt;# List all presets&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;preset&lt;span class="w"&gt; &lt;/span&gt;list
-
-&lt;span class="c1"&gt;# Apply a preset&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;preset&lt;span class="w"&gt; &lt;/span&gt;apply&lt;span class="w"&gt; &lt;/span&gt;mastering&lt;span class="w"&gt; &lt;/span&gt;input.wav&lt;span class="w"&gt; &lt;/span&gt;output.wav
-
-&lt;span class="c1"&gt;# View preset contents&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;preset&lt;span class="w"&gt; &lt;/span&gt;show&lt;span class="w"&gt; &lt;/span&gt;mastering
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;Presets are stored as TOML files in &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;~/.config/torchfx/presets/&lt;/span&gt;&lt;/code&gt;, making them easy to share and version control.&lt;/p&gt;
-&lt;/section&gt;
-&lt;/section&gt;
-&lt;section id="watch-mode-daw-integration"&gt;
-&lt;h2&gt;Watch Mode: DAW Integration&lt;/h2&gt;
-&lt;p&gt;The &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;watch&lt;/span&gt;&lt;/code&gt; command monitors directories for new or modified audio files and automatically applies your effect chain:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="c1"&gt;# Monitor export folder&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;watch&lt;span class="w"&gt; &lt;/span&gt;./bounces/&lt;span class="w"&gt; &lt;/span&gt;./mastered/&lt;span class="w"&gt; &lt;/span&gt;--preset&lt;span class="w"&gt; &lt;/span&gt;mastering
-
-&lt;span class="c1"&gt;# Recursive watching with real-time updates&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;watch&lt;span class="w"&gt; &lt;/span&gt;./input/&lt;span class="w"&gt; &lt;/span&gt;./output/&lt;span class="w"&gt; &lt;/span&gt;--recursive&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;normalize&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;reverb:decay=0.4&amp;quot;&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;This is perfect for DAW workflows: export your tracks to a watched folder and get instant mastered versions. The watch mode runs continuously, showing rich status updates as files are processed.&lt;/p&gt;
-&lt;/section&gt;
-&lt;section id="batch-processing-at-scale"&gt;
-&lt;h2&gt;Batch Processing at Scale&lt;/h2&gt;
-&lt;p&gt;One of the CLI’s killer features is GPU-accelerated batch processing. When processing hundreds of files, the difference is dramatic:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="c1"&gt;# Process an entire album on GPU&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;--device&lt;span class="w"&gt; &lt;/span&gt;cuda&lt;span class="w"&gt; &lt;/span&gt;process&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;album/*.wav&amp;quot;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;-O&lt;span class="w"&gt; &lt;/span&gt;./mastered/&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;normalize&lt;span class="w"&gt; &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;reverb:decay=0.5&amp;quot;&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;You get a beautiful progress bar with ETA, per-file success/failure reporting, and processing speeds that scale with your GPU. On modern hardware, expect &amp;gt;100x real-time throughput.&lt;/p&gt;
-&lt;/section&gt;
-&lt;section id="global-options"&gt;
-&lt;h2&gt;Global Options&lt;/h2&gt;
-&lt;p&gt;Every command supports global flags:&lt;/p&gt;
-&lt;ul class="simple"&gt;
-&lt;li&gt;&lt;p&gt;&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;--device&lt;/span&gt; &lt;span class="pre"&gt;cuda&lt;/span&gt;&lt;/code&gt; — GPU acceleration&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;--verbose&lt;/span&gt;&lt;/code&gt; — DEBUG-level logging&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;--config&lt;/span&gt;&lt;/code&gt; — Global configuration file&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;--version&lt;/span&gt;&lt;/code&gt; — Show version&lt;/p&gt;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/section&gt;
-&lt;section id="design-philosophy"&gt;
-&lt;h2&gt;Design Philosophy&lt;/h2&gt;
-&lt;p&gt;The CLI follows Unix philosophy:&lt;/p&gt;
-&lt;ul class="simple"&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Do one thing well&lt;/strong&gt;: Each command has a clear, focused purpose&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Composable&lt;/strong&gt;: Pipe commands together for complex workflows&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Scriptable&lt;/strong&gt;: Predictable output formats for automation&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Fast&lt;/strong&gt;: GPU acceleration where it matters&lt;/p&gt;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;But it also brings modern conveniences:&lt;/p&gt;
-&lt;ul class="simple"&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Rich output&lt;/strong&gt;: Beautiful tables and progress bars&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Smart defaults&lt;/strong&gt;: Sensible parameter values&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;&lt;strong&gt;Helpful errors&lt;/strong&gt;: Clear messages with suggestions&lt;/p&gt;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/section&gt;
-&lt;section id="installation"&gt;
-&lt;h2&gt;Installation&lt;/h2&gt;
-&lt;p&gt;Get started in seconds:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;pip&lt;span class="w"&gt; &lt;/span&gt;install&lt;span class="w"&gt; &lt;/span&gt;torchfx&lt;span class="o"&gt;[&lt;/span&gt;cli&lt;span class="o"&gt;]&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;This installs all CLI dependencies (&lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;typer&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;rich&lt;/span&gt;&lt;/code&gt;, &lt;code class="docutils literal notranslate"&gt;&lt;span class="pre"&gt;tomli&lt;/span&gt;&lt;/code&gt; for Python &amp;lt;3.11). For playback and recording:&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;pip&lt;span class="w"&gt; &lt;/span&gt;install&lt;span class="w"&gt; &lt;/span&gt;torchfx&lt;span class="o"&gt;[&lt;/span&gt;realtime&lt;span class="o"&gt;]&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;/section&gt;
-&lt;section id="real-world-workflows"&gt;
-&lt;h2&gt;Real-World Workflows&lt;/h2&gt;
-&lt;section id="podcast-cleanup"&gt;
-&lt;h3&gt;Podcast Cleanup&lt;/h3&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;&lt;span class="ch"&gt;#!/bin/bash&lt;/span&gt;
-&lt;span class="c1"&gt;# podcast-cleanup.sh&lt;/span&gt;
-
-torchfx&lt;span class="w"&gt; &lt;/span&gt;process&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;&lt;/span&gt;&lt;span class="nv"&gt;$1&lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;&lt;/span&gt;&lt;span class="si"&gt;${&lt;/span&gt;&lt;span class="nv"&gt;1&lt;/span&gt;&lt;span class="p"&gt;%.wav&lt;/span&gt;&lt;span class="si"&gt;}&lt;/span&gt;&lt;span class="s2"&gt;_cleaned.wav&amp;quot;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
-&lt;span class="w"&gt;  &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;normalize&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
-&lt;span class="w"&gt;  &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;highpass:cutoff=80&amp;quot;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
-&lt;span class="w"&gt;  &lt;/span&gt;-e&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;lowpass:cutoff=15000&amp;quot;&lt;/span&gt;
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;/section&gt;
-&lt;section id="batch-album-mastering"&gt;
-&lt;h3&gt;Batch Album Mastering&lt;/h3&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;--device&lt;span class="w"&gt; &lt;/span&gt;cuda&lt;span class="w"&gt; &lt;/span&gt;process&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="s2"&gt;&amp;quot;album/*.wav&amp;quot;&lt;/span&gt;&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
-&lt;span class="w"&gt;  &lt;/span&gt;-O&lt;span class="w"&gt; &lt;/span&gt;./mastered/&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
-&lt;span class="w"&gt;  &lt;/span&gt;--config&lt;span class="w"&gt; &lt;/span&gt;mastering-chain.toml
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;/section&gt;
-&lt;section id="daw-export-monitor"&gt;
-&lt;h3&gt;DAW Export Monitor&lt;/h3&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;torchfx&lt;span class="w"&gt; &lt;/span&gt;watch&lt;span class="w"&gt; &lt;/span&gt;~/Music/Exports/&lt;span class="w"&gt; &lt;/span&gt;~/Music/Mastered/&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
-&lt;span class="w"&gt;  &lt;/span&gt;--preset&lt;span class="w"&gt; &lt;/span&gt;vocal-cleanup&lt;span class="w"&gt; &lt;/span&gt;&lt;span class="se"&gt;\&lt;/span&gt;
-&lt;span class="w"&gt;  &lt;/span&gt;--recursive
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;/section&gt;
-&lt;/section&gt;
-&lt;section id="whats-next"&gt;
-&lt;h2&gt;What’s Next?&lt;/h2&gt;
-&lt;p&gt;The CLI is just the beginning. Future releases will add:&lt;/p&gt;
-&lt;ul class="simple"&gt;
-&lt;li&gt;&lt;p&gt;Real-time parameter visualization&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;Spectrum analyzer integration&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;A/B comparison mode&lt;/p&gt;&lt;/li&gt;
-&lt;li&gt;&lt;p&gt;Waveform preview in terminal&lt;/p&gt;&lt;/li&gt;
-&lt;/ul&gt;
-&lt;/section&gt;
-&lt;section id="try-it-today"&gt;
-&lt;h2&gt;Try It Today&lt;/h2&gt;
-&lt;p&gt;The TorchFX CLI is available now in version 0.4.0. Install it, explore the commands, and let us know what you think!&lt;/p&gt;
-&lt;div class="highlight-bash notranslate"&gt;&lt;div class="highlight"&gt;&lt;pre&gt;&lt;span&gt;&lt;/span&gt;pip&lt;span class="w"&gt; &lt;/span&gt;install&lt;span class="w"&gt; &lt;/span&gt;torchfx&lt;span class="o"&gt;[&lt;/span&gt;cli&lt;span class="o"&gt;]&lt;/span&gt;
-torchfx&lt;span class="w"&gt; &lt;/span&gt;--help
-&lt;/pre&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;p&gt;For complete documentation, see the &lt;a class="reference internal" href="../guides/tutorials/cli-guide.html"&gt;&lt;span class="std std-doc"&gt;CLI Guide&lt;/span&gt;&lt;/a&gt;.&lt;/p&gt;
-&lt;hr class="docutils" /&gt;
-&lt;p&gt;&lt;em&gt;Have questions or feature requests? Open an issue on &lt;a class="reference external" href="https://github.com/matteospanio/torchfx"&gt;GitHub&lt;/a&gt; or start a discussion!&lt;/em&gt;&lt;/p&gt;
-&lt;/section&gt;
-&lt;/section&gt;
-</content>
-    <link href="https://matteospanio.github.io/torchfx/blog/2026-02-15-cli-interface.html"/>
-    <summary>One of the most requested features for TorchFX has finally arrived: a full-featured command-line interface that brings GPU-accelerated audio processing directly to your terminal. Whether you’re a music producer, sound designer, or audio engineer, the new torchfx CLI tool streamlines your workflow with familiar commands and powerful new capabilities.</summary>
-    <category term="cli" label="cli"/>
-    <category term="tools" label="tools"/>
-    <category term="workflow" label="workflow"/>
-    <published>2026-02-15T00:00:00+00:00</published>
   </entry>
 </feed>

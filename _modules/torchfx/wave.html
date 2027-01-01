@@ -7,7 +7,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>torchfx.wave &#8212; TorchFX 1 documentation</title>
+    <title>torchfx.wave &#8212; TorchFX 0.10.0 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
 <link rel="preload" as="script" href="../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
 
-    <script src="../../_static/documentation_options.js?v=6f8f3740"></script>
+    <script src="../../_static/documentation_options.js?v=7e54ce6f"></script>
     <script src="../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../_static/design-tabs.js?v=f930bc37"></script>
@@ -1123,7 +1123,7 @@ window.runMermaid = runMermaid;</script>
             <span class="p">)</span>
         <span class="n">wave</span><span class="o">.</span><span class="n">_ys</span> <span class="o">=</span> <span class="n">ys</span>
         <span class="n">wave</span><span class="o">.</span><span class="n">fs</span> <span class="o">=</span> <span class="n">fs</span>
-        <span class="n">wave</span><span class="o">.</span><span class="n">_Wave__device</span> <span class="o">=</span> <span class="n">device</span>  <span class="c1"># type: ignore[attr-defined]</span>
+        <span class="n">wave</span><span class="o">.</span><span class="n">_Wave__device</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">device</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>  <span class="c1"># type: ignore[attr-defined]</span>
         <span class="n">wave</span><span class="o">.</span><span class="n">metadata</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="n">metadata</span><span class="p">)</span>
         <span class="n">wave</span><span class="o">.</span><span class="n">_pipeline</span> <span class="o">=</span> <span class="n">pipeline</span>
         <span class="k">return</span> <span class="n">wave</span>
@@ -1200,9 +1200,9 @@ window.runMermaid = runMermaid;</script>
 <span class="sd">        save : Method that automatically moves to CPU before saving</span>
 
 <span class="sd">        &quot;&quot;&quot;</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">__device</span> <span class="o">=</span> <span class="n">device</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">__device</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">device</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_materialize</span><span class="p">()</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">__device</span><span class="p">)</span>
         <span class="k">return</span> <span class="bp">self</span></div>
 
 
@@ -1283,6 +1283,41 @@ window.runMermaid = runMermaid;</script>
             <span class="n">transformed</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">fs</span><span class="p">,</span>
             <span class="n">device</span><span class="o">=</span><span class="n">transformed</span><span class="o">.</span><span class="n">device</span><span class="p">,</span>
+            <span class="n">metadata</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">metadata</span><span class="p">,</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="Wave.resample">
+<a class="viewcode-back" href="../../api/core.html#torchfx.Wave.resample">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">resample</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">target_fs</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="s2">&quot;Wave&quot;</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Resample this wave to ``target_fs`` Hz using Fluxion&#39;s polyphase resampler.</span>
+
+<span class="sd">        Returns a new :class:`Wave` on the original device and dtype with</span>
+<span class="sd">        ``fs == target_fs``. No-op clone when ``target_fs == self.fs``.</span>
+
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="kn">from</span><span class="w"> </span><span class="nn">torchfx.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">validate_sample_rate</span>
+
+        <span class="n">validate_sample_rate</span><span class="p">(</span><span class="n">target_fs</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_materialize</span><span class="p">()</span>
+        <span class="k">if</span> <span class="n">target_fs</span> <span class="o">==</span> <span class="bp">self</span><span class="o">.</span><span class="n">fs</span><span class="p">:</span>
+            <span class="k">return</span> <span class="n">Wave</span><span class="p">(</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span><span class="o">.</span><span class="n">clone</span><span class="p">(),</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">fs</span><span class="p">,</span>
+                <span class="n">device</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_ys</span><span class="o">.</span><span class="n">device</span><span class="p">,</span>
+                <span class="n">metadata</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">metadata</span><span class="p">,</span>
+            <span class="p">)</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">fluxion</span>
+
+        <span class="n">orig_device</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span><span class="o">.</span><span class="n">device</span>
+        <span class="n">orig_dtype</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span><span class="o">.</span><span class="n">dtype</span>
+        <span class="n">src_np</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="s2">&quot;cpu&quot;</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span><span class="o">.</span><span class="n">contiguous</span><span class="p">()</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span>
+        <span class="n">out_np</span> <span class="o">=</span> <span class="n">fluxion</span><span class="o">.</span><span class="n">ensure_fs</span><span class="p">(</span><span class="n">src_np</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">fs</span><span class="p">),</span> <span class="nb">int</span><span class="p">(</span><span class="n">target_fs</span><span class="p">))</span>
+        <span class="n">out_t</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">from_numpy</span><span class="p">(</span><span class="n">out_np</span><span class="p">)</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">orig_device</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">orig_dtype</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">Wave</span><span class="p">(</span>
+            <span class="n">out_t</span><span class="p">,</span>
+            <span class="nb">int</span><span class="p">(</span><span class="n">target_fs</span><span class="p">),</span>
+            <span class="n">device</span><span class="o">=</span><span class="n">orig_device</span><span class="p">,</span>
             <span class="n">metadata</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">metadata</span><span class="p">,</span>
         <span class="p">)</span></div>
 
@@ -1430,14 +1465,14 @@ window.runMermaid = runMermaid;</script>
         <span class="c1"># Create parent directories if they don&#39;t exist</span>
         <span class="n">output_path</span><span class="o">.</span><span class="n">parent</span><span class="o">.</span><span class="n">mkdir</span><span class="p">(</span><span class="n">parents</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
 
-        <span class="c1"># Move tensor to CPU for saving</span>
-        <span class="n">audio_data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ys</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span>
+        <span class="c1"># Move tensor to CPU (and detach in case grad is attached) for saving</span>
+        <span class="n">audio_data</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">ys</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span><span class="o">.</span><span class="n">cpu</span><span class="p">()</span>
 
         <span class="c1"># Determine format from extension if not provided</span>
         <span class="k">if</span> <span class="nb">format</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">ext</span> <span class="o">=</span> <span class="n">output_path</span><span class="o">.</span><span class="n">suffix</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
             <span class="n">format_map</span> <span class="o">=</span> <span class="p">{</span><span class="s2">&quot;.wav&quot;</span><span class="p">:</span> <span class="s2">&quot;WAV&quot;</span><span class="p">,</span> <span class="s2">&quot;.flac&quot;</span><span class="p">:</span> <span class="s2">&quot;FLAC&quot;</span><span class="p">,</span> <span class="s2">&quot;.ogg&quot;</span><span class="p">:</span> <span class="s2">&quot;OGG&quot;</span><span class="p">}</span>
-            <span class="nb">format</span> <span class="o">=</span> <span class="n">format_map</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">ext</span><span class="p">,</span> <span class="s2">&quot;WAV&quot;</span><span class="p">)</span>  <span class="c1"># noqa: A001</span>
+            <span class="nb">format</span> <span class="o">=</span> <span class="n">format_map</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">ext</span><span class="p">)</span>  <span class="c1"># noqa: A001 — let soundfile infer other formats</span>
 
         <span class="c1"># Map encoding/bits_per_sample to soundfile subtype</span>
         <span class="n">subtype</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
@@ -1573,9 +1608,17 @@ window.runMermaid = runMermaid;</script>
 
         <span class="n">apply_fs</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">fs</span><span class="p">)</span>
 
-        <span class="c1"># Flatten Sequential into individual steps so consecutive IIR filters</span>
-        <span class="c1"># are visible for fusion at materialization time.</span>
-        <span class="n">new_steps</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">f</span><span class="o">.</span><span class="n">children</span><span class="p">())</span> <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">f</span><span class="p">,</span> <span class="n">nn</span><span class="o">.</span><span class="n">Sequential</span><span class="p">)</span> <span class="k">else</span> <span class="p">[</span><span class="n">f</span><span class="p">]</span>
+        <span class="c1"># Recursively flatten nested nn.Sequential into individual steps so</span>
+        <span class="c1"># consecutive IIR/biquad/SOS filters are visible for fusion.</span>
+        <span class="k">def</span><span class="w"> </span><span class="nf">_flatten_seq</span><span class="p">(</span><span class="n">mod</span><span class="p">:</span> <span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">list</span><span class="p">[</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">]:</span>
+            <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">mod</span><span class="p">,</span> <span class="n">nn</span><span class="o">.</span><span class="n">Sequential</span><span class="p">):</span>
+                <span class="n">out</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">nn</span><span class="o">.</span><span class="n">Module</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
+                <span class="k">for</span> <span class="n">child</span> <span class="ow">in</span> <span class="n">mod</span><span class="o">.</span><span class="n">children</span><span class="p">():</span>
+                    <span class="n">out</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">_flatten_seq</span><span class="p">(</span><span class="n">child</span><span class="p">))</span>
+                <span class="k">return</span> <span class="n">out</span>
+            <span class="k">return</span> <span class="p">[</span><span class="n">mod</span><span class="p">]</span>
+
+        <span class="n">new_steps</span> <span class="o">=</span> <span class="n">_flatten_seq</span><span class="p">(</span><span class="n">f</span><span class="p">)</span>
 
         <span class="k">return</span> <span class="n">Wave</span><span class="o">.</span><span class="n">_deferred</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_ys</span><span class="p">,</span>

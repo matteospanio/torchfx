@@ -7,7 +7,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>torchfx.filter.iir &#8212; TorchFX 1 documentation</title>
+    <title>torchfx.filter.iir &#8212; TorchFX 0.10.0 documentation</title>
   
   
   
@@ -38,7 +38,7 @@
   <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
 <link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
 
-    <script src="../../../_static/documentation_options.js?v=6f8f3740"></script>
+    <script src="../../../_static/documentation_options.js?v=7e54ce6f"></script>
     <script src="../../../_static/doctools.js?v=9bcbadda"></script>
     <script src="../../../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../../../_static/design-tabs.js?v=f930bc37"></script>
@@ -934,111 +934,58 @@ window.runMermaid = runMermaid;</script>
     <span class="n">x</span><span class="p">:</span> <span class="n">Tensor</span><span class="p">,</span>
     <span class="n">sos_canonical</span><span class="p">:</span> <span class="n">Tensor</span><span class="p">,</span>
     <span class="n">sos_device_cache</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
-    <span class="n">state_x</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
-    <span class="n">state_y</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
-<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">Tensor</span><span class="p">,</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]:</span>
-<span class="w">    </span><span class="sd">&quot;&quot;&quot;Shared SOS biquad cascade with state via native C++/CUDA kernels.</span>
+    <span class="n">state</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">Tensor</span><span class="p">,</span> <span class="n">Tensor</span><span class="p">,</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">&quot;&quot;&quot;Shared DF2T SOS biquad cascade with state via native C++/CUDA kernels.</span>
 
-<span class="sd">    Normalizes input to ``[C, T]``, manages device-cached SOS and per-section</span>
-<span class="sd">    DF1 state, and dispatches to the native kernel.</span>
-
-<span class="sd">    Parameters</span>
-<span class="sd">    ----------</span>
-<span class="sd">    x : Tensor</span>
-<span class="sd">        Input signal of shape ``[T]``, ``[C, T]``, or ``[B, C, T]``.</span>
-<span class="sd">    sos_canonical : Tensor</span>
-<span class="sd">        Canonical (CPU, float64) SOS matrix ``[K, 6]``.</span>
-<span class="sd">    sos_device_cache : Tensor | None</span>
-<span class="sd">        Previously cached device-matched SOS, or ``None``.</span>
-<span class="sd">    state_x, state_y : Tensor | None</span>
-<span class="sd">        Per-section DF1 state ``[K, C, 2]`` or ``None`` for first call.</span>
+<span class="sd">    Normalizes input of shape ``[..., T]`` to ``[C, T]``, manages device-cached</span>
+<span class="sd">    SOS and per-section DF2T state ``[K, C, 2]``, and dispatches to the native</span>
+<span class="sd">    kernel.</span>
 
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
-<span class="sd">    tuple[Tensor, Tensor, Tensor | None, Tensor | None]</span>
-<span class="sd">        ``(output, sos_device_cache, state_x, state_y)``</span>
+<span class="sd">    tuple[Tensor, Tensor, Tensor | None]</span>
+<span class="sd">        ``(output, sos_device_cache, state)``</span>
 
 <span class="sd">    &quot;&quot;&quot;</span>
-    <span class="kn">from</span><span class="w"> </span><span class="nn">torchfx._ops</span><span class="w"> </span><span class="kn">import</span> <span class="n">biquad_forward</span><span class="p">,</span> <span class="n">parallel_iir_forward</span>
+    <span class="kn">from</span><span class="w"> </span><span class="nn">torchfx._ops</span><span class="w"> </span><span class="kn">import</span> <span class="n">parallel_iir_forward</span>
 
     <span class="n">orig_shape</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">shape</span>
     <span class="n">out_dtype</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">dtype</span>
-    <span class="c1"># Native execution dtype follows the input on both CPU and CUDA: float32 in</span>
-    <span class="c1"># runs the FP32 kernels, float64 in runs FP64. (Keep in sync with</span>
-    <span class="c1"># torchfx._ops._select_native_dtype.)</span>
     <span class="n">native_dtype</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">float64</span> <span class="k">if</span> <span class="n">x</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="n">torch</span><span class="o">.</span><span class="n">float64</span> <span class="k">else</span> <span class="n">torch</span><span class="o">.</span><span class="n">float32</span>
     <span class="n">device</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">device</span>
 
-    <span class="c1"># Normalize to [C, T]</span>
+    <span class="c1"># Normalize arbitrary [..., T] to [C, T]</span>
     <span class="k">if</span> <span class="n">x</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
-        <span class="n">x</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">unsqueeze</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-    <span class="k">elif</span> <span class="n">x</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">3</span><span class="p">:</span>
-        <span class="n">B</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="n">T</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">shape</span>
-        <span class="n">x</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">B</span> <span class="o">*</span> <span class="n">C</span><span class="p">,</span> <span class="n">T</span><span class="p">)</span>
+        <span class="n">x_2d</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">unsqueeze</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">x</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">2</span><span class="p">:</span>
+        <span class="n">x_2d</span> <span class="o">=</span> <span class="n">x</span>
+    <span class="k">else</span><span class="p">:</span>
+        <span class="n">x_2d</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">x</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
 
-    <span class="n">C</span><span class="p">,</span> <span class="n">T</span> <span class="o">=</span> <span class="n">x</span><span class="o">.</span><span class="n">shape</span>
+    <span class="n">C</span> <span class="o">=</span> <span class="n">x_2d</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
     <span class="n">num_sections</span> <span class="o">=</span> <span class="n">sos_canonical</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
 
-    <span class="c1"># Use cached device-matched SOS to avoid per-forward .to() calls.</span>
     <span class="n">cache</span> <span class="o">=</span> <span class="n">sos_device_cache</span>
     <span class="k">if</span> <span class="n">cache</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">cache</span><span class="o">.</span><span class="n">device</span> <span class="o">!=</span> <span class="n">device</span> <span class="ow">or</span> <span class="n">cache</span><span class="o">.</span><span class="n">dtype</span> <span class="o">!=</span> <span class="n">native_dtype</span><span class="p">:</span>
         <span class="n">cache</span> <span class="o">=</span> <span class="n">sos_canonical</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">native_dtype</span><span class="p">)</span>
     <span class="n">sos</span> <span class="o">=</span> <span class="n">cache</span>
 
-    <span class="c1"># Initialize or resize state.</span>
-    <span class="k">if</span> <span class="n">state_x</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">state_y</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">state_x</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="n">C</span> <span class="ow">or</span> <span class="n">state_y</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="n">C</span><span class="p">:</span>
-        <span class="n">state_x</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">num_sections</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">native_dtype</span><span class="p">)</span>
-        <span class="n">state_y</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">num_sections</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">native_dtype</span><span class="p">)</span>
-    <span class="k">elif</span> <span class="p">(</span>
-        <span class="n">state_x</span><span class="o">.</span><span class="n">device</span> <span class="o">!=</span> <span class="n">device</span>
-        <span class="ow">or</span> <span class="n">state_y</span><span class="o">.</span><span class="n">device</span> <span class="o">!=</span> <span class="n">device</span>
-        <span class="ow">or</span> <span class="n">state_x</span><span class="o">.</span><span class="n">dtype</span> <span class="o">!=</span> <span class="n">native_dtype</span>
-        <span class="ow">or</span> <span class="n">state_y</span><span class="o">.</span><span class="n">dtype</span> <span class="o">!=</span> <span class="n">native_dtype</span>
-    <span class="p">):</span>
-        <span class="n">state_x</span> <span class="o">=</span> <span class="n">state_x</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">native_dtype</span><span class="p">)</span>
-        <span class="n">state_y</span> <span class="o">=</span> <span class="n">state_y</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">native_dtype</span><span class="p">)</span>
+    <span class="c1"># Initialize or resize DF2T state [K, C, 2].</span>
+    <span class="k">if</span> <span class="n">state</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="n">state</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="n">num_sections</span> <span class="ow">or</span> <span class="n">state</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="n">C</span><span class="p">:</span>
+        <span class="n">state</span> <span class="o">=</span> <span class="n">torch</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">num_sections</span><span class="p">,</span> <span class="n">C</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">native_dtype</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="n">state</span><span class="o">.</span><span class="n">device</span> <span class="o">!=</span> <span class="n">device</span> <span class="ow">or</span> <span class="n">state</span><span class="o">.</span><span class="n">dtype</span> <span class="o">!=</span> <span class="n">native_dtype</span><span class="p">:</span>
+        <span class="n">state</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="n">device</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">native_dtype</span><span class="p">)</span>
 
-    <span class="k">assert</span> <span class="n">state_y</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+    <span class="n">out</span><span class="p">,</span> <span class="n">state</span> <span class="o">=</span> <span class="n">parallel_iir_forward</span><span class="p">(</span><span class="n">x_2d</span><span class="p">,</span> <span class="n">sos</span><span class="p">,</span> <span class="n">state</span><span class="p">,</span> <span class="n">sos_cpu</span><span class="o">=</span><span class="n">sos_canonical</span><span class="p">)</span>
+    <span class="n">result</span> <span class="o">=</span> <span class="n">out</span> <span class="k">if</span> <span class="n">out</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="n">out_dtype</span> <span class="k">else</span> <span class="n">out</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="n">out_dtype</span><span class="p">)</span>
 
-    <span class="c1"># Fast path: for a single SOS section (biquad) on CUDA, use the specialized</span>
-    <span class="c1"># kernel which batches 128 channels per thread block — faster than the</span>
-    <span class="c1"># general SOS cascade kernel for K=1.</span>
-    <span class="k">if</span> <span class="n">num_sections</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">x</span><span class="o">.</span><span class="n">is_cuda</span><span class="p">:</span>
-        <span class="c1"># Extract a1/a2 from the canonical CPU SOS to avoid GPU→CPU sync.</span>
-        <span class="n">a1_f64</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">sos_canonical</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">4</span><span class="p">])</span>
-        <span class="n">a2_f64</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">sos_canonical</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">5</span><span class="p">])</span>
-
-        <span class="n">out</span><span class="p">,</span> <span class="n">state_x_0</span><span class="p">,</span> <span class="n">state_y_0</span> <span class="o">=</span> <span class="n">biquad_forward</span><span class="p">(</span>
-            <span class="n">x</span><span class="p">,</span>
-            <span class="n">sos_canonical</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="p">:</span><span class="mi">3</span><span class="p">],</span>  <span class="c1"># b on CPU — avoids a device-&gt;host sync in the</span>
-            <span class="n">sos_canonical</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">3</span><span class="p">:],</span>  <span class="c1"># binding (which would break CUDA-graph capture)</span>
-            <span class="n">state_x</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span>
-            <span class="n">state_y</span><span class="p">[</span><span class="mi">0</span><span class="p">],</span>
-            <span class="n">a1_f64</span><span class="o">=</span><span class="n">a1_f64</span><span class="p">,</span>
-            <span class="n">a2_f64</span><span class="o">=</span><span class="n">a2_f64</span><span class="p">,</span>
-        <span class="p">)</span>
-        <span class="n">state_x</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="n">state_x_0</span>
-        <span class="n">state_y</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">=</span> <span class="n">state_y_0</span>
-        <span class="n">result</span> <span class="o">=</span> <span class="n">out</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="n">out_dtype</span><span class="p">)</span>
-
-        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">orig_shape</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
-            <span class="n">result</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">squeeze</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-        <span class="k">elif</span> <span class="nb">len</span><span class="p">(</span><span class="n">orig_shape</span><span class="p">)</span> <span class="o">==</span> <span class="mi">3</span><span class="p">:</span>
-            <span class="n">result</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">orig_shape</span><span class="p">)</span>
-
-        <span class="k">return</span> <span class="n">result</span><span class="p">,</span> <span class="n">cache</span><span class="p">,</span> <span class="n">state_x</span><span class="p">,</span> <span class="n">state_y</span>
-
-    <span class="c1"># General SOS cascade via native kernel (CUDA or C++).</span>
-    <span class="n">out</span><span class="p">,</span> <span class="n">state_x</span><span class="p">,</span> <span class="n">state_y</span> <span class="o">=</span> <span class="n">parallel_iir_forward</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">sos</span><span class="p">,</span> <span class="n">state_x</span><span class="p">,</span> <span class="n">state_y</span><span class="p">,</span> <span class="n">sos_cpu</span><span class="o">=</span><span class="n">sos_canonical</span><span class="p">)</span>
-    <span class="n">result</span> <span class="o">=</span> <span class="n">out</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">dtype</span><span class="o">=</span><span class="n">out_dtype</span><span class="p">)</span>
-
-    <span class="c1"># Restore original shape.</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">orig_shape</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">:</span>
         <span class="n">result</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">squeeze</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
-    <span class="k">elif</span> <span class="nb">len</span><span class="p">(</span><span class="n">orig_shape</span><span class="p">)</span> <span class="o">==</span> <span class="mi">3</span><span class="p">:</span>
+    <span class="k">elif</span> <span class="nb">len</span><span class="p">(</span><span class="n">orig_shape</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">2</span><span class="p">:</span>
         <span class="n">result</span> <span class="o">=</span> <span class="n">result</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">orig_shape</span><span class="p">)</span>
 
-    <span class="k">return</span> <span class="n">result</span><span class="p">,</span> <span class="n">cache</span><span class="p">,</span> <span class="n">state_x</span><span class="p">,</span> <span class="n">state_y</span>
+    <span class="k">return</span> <span class="n">result</span><span class="p">,</span> <span class="n">cache</span><span class="p">,</span> <span class="n">state</span>
 
 
 <div class="viewcode-block" id="IIR">
@@ -1091,9 +1038,8 @@ window.runMermaid = runMermaid;</script>
         <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="c1"># Cached device-matched copy — avoids per-forward .to() calls.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_sos_device_cache</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="c1"># Per-section, per-channel DF1 state: [num_sections, C, 2] for x and y</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_state_x</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_state_y</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="c1"># Per-section, per-channel DF2T state: [num_sections, C, 2]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_state</span><span class="p">:</span> <span class="n">Tensor</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
         <span class="c1"># Sampling rate the cached coefficients were designed for (see forward).</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_coeff_fs</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span>
 
@@ -1105,28 +1051,21 @@ window.runMermaid = runMermaid;</script>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">fs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">NONE_FS_ERR</span><span class="p">)</span>
 
-        <span class="c1"># Recompute when coefficients are missing, were designed for a</span>
-        <span class="c1"># different sampling rate, or a design parameter (cutoff, order, ...)</span>
-        <span class="c1"># was mutated after the last design. Without these checks, a reused or</span>
-        <span class="c1"># mutated filter would silently apply stale coefficients. When frozen</span>
-        <span class="c1"># (FX.freeze) the fs/fingerprint check is skipped — coefficients are</span>
-        <span class="c1"># treated as final — but a never-designed filter is still designed once.</span>
+        <span class="c1"># Recompute when coefficients are missing, were designed for a different</span>
+        <span class="c1"># sampling rate, or a public design parameter was mutated since last design.</span>
         <span class="n">need_recompute</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="p">(</span>
-            <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_frozen</span>
-            <span class="ow">and</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">fs</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_coeff_fs</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">_design_fingerprint</span><span class="p">()</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_coeff_fingerprint</span><span class="p">)</span>
+            <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_frozen</span> <span class="ow">and</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">fs</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_coeff_fs</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">_params_dirty</span><span class="p">)</span>
         <span class="p">)</span>
         <span class="k">if</span> <span class="n">need_recompute</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">compute_coefficients</span><span class="p">()</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_coeff_fs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">fs</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_coeff_fingerprint</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_design_fingerprint</span><span class="p">()</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_params_dirty</span> <span class="o">=</span> <span class="kc">False</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_sos_device_cache</span> <span class="o">=</span> <span class="kc">None</span>  <span class="c1"># invalidate after recomputation</span>
-            <span class="c1"># Coefficients changed: accumulated DF1 state no longer matches.</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_state_x</span> <span class="o">=</span> <span class="kc">None</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_state_y</span> <span class="o">=</span> <span class="kc">None</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_state</span> <span class="o">=</span> <span class="kc">None</span>
 
         <span class="k">assert</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-        <span class="n">result</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos_device_cache</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_state_x</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_state_y</span> <span class="o">=</span> <span class="n">_sos_cascade_forward</span><span class="p">(</span>
-            <span class="n">x</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos_device_cache</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_state_x</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_state_y</span>
+        <span class="n">result</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos_device_cache</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_state</span> <span class="o">=</span> <span class="n">_sos_cascade_forward</span><span class="p">(</span>
+            <span class="n">x</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos_device_cache</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_state</span>
         <span class="p">)</span>
         <span class="k">return</span> <span class="n">result</span></div>
 
@@ -1134,16 +1073,40 @@ window.runMermaid = runMermaid;</script>
 <div class="viewcode-block" id="IIR.reset_state">
 <a class="viewcode-back" href="../../../api/filters.html#torchfx.filter.IIR.reset_state">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">reset_state</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span><span class="p">:</span>
-<span class="w">        </span><span class="sd">&quot;&quot;&quot;Reset filter state for chunk-to-chunk continuity.</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Reset DF2T filter state for chunk-to-chunk continuity.</span>
 
-<span class="sd">        Call this when switching audio sources, seeking in a file, or after changing</span>
-<span class="sd">        filter coefficients.</span>
+<span class="sd">        Preserves designed SOS coefficients so clearing state between files or</span>
+<span class="sd">        chunks does not trigger a redundant filter redesign.</span>
 
 <span class="sd">        &quot;&quot;&quot;</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_state_x</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_state_y</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span> <span class="o">=</span> <span class="kc">None</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_sos_device_cache</span> <span class="o">=</span> <span class="kc">None</span></div>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_state</span> <span class="o">=</span> <span class="kc">None</span></div>
+
+
+<div class="viewcode-block" id="IIR.certify">
+<a class="viewcode-back" href="../../../api/filters.html#torchfx.filter.IIR.certify">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">certify</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="nb">float</span><span class="p">]:</span>
+<span class="w">        </span><span class="sd">&quot;&quot;&quot;Certify pole stability via Fluxion&#39;s Jury stability checker.</span>
+
+<span class="sd">        Returns ``(verdict, margin)`` where ``verdict`` is e.g.</span>
+<span class="sd">        ``&quot;certified-stable&quot;``, ``&quot;marginally-stable&quot;``, or ``&quot;unstable&quot;``,</span>
+<span class="sd">        and ``margin`` is the minimum pole distance from the unit circle.</span>
+
+<span class="sd">        &quot;&quot;&quot;</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">or</span> <span class="p">(</span>
+            <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_frozen</span> <span class="ow">and</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">fs</span> <span class="o">!=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_coeff_fs</span> <span class="ow">or</span> <span class="bp">self</span><span class="o">.</span><span class="n">_params_dirty</span><span class="p">)</span>
+        <span class="p">):</span>
+            <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">fs</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="n">NONE_FS_ERR</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">compute_coefficients</span><span class="p">()</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_coeff_fs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">fs</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_params_dirty</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="k">assert</span> <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+        <span class="kn">import</span><span class="w"> </span><span class="nn">fluxion</span>
+
+        <span class="n">verdict</span><span class="p">,</span> <span class="n">margin</span> <span class="o">=</span> <span class="n">fluxion</span><span class="o">.</span><span class="n">certify_sos</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_sos</span><span class="o">.</span><span class="n">detach</span><span class="p">()</span><span class="o">.</span><span class="n">to</span><span class="p">(</span><span class="n">device</span><span class="o">=</span><span class="s2">&quot;cpu&quot;</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">torch</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span><span class="o">.</span><span class="n">contiguous</span><span class="p">()</span><span class="o">.</span><span class="n">numpy</span><span class="p">()</span>
+        <span class="p">)</span>
+        <span class="k">return</span> <span class="nb">str</span><span class="p">(</span><span class="n">verdict</span><span class="p">),</span> <span class="nb">float</span><span class="p">(</span><span class="n">margin</span><span class="p">)</span></div>
 </div>
 
 

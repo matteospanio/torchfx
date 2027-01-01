@@ -8,7 +8,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
-    <title>Real-Time Processing &#8212; TorchFX 1 documentation</title>
+    <title>Real-Time Processing &#8212; TorchFX 0.10.0 documentation</title>
   
   
   
@@ -39,7 +39,7 @@
   <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=a95f357e85573c9b56d5" />
 <link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=a95f357e85573c9b56d5" />
 
-    <script src="../_static/documentation_options.js?v=6f8f3740"></script>
+    <script src="../_static/documentation_options.js?v=7e54ce6f"></script>
     <script src="../_static/doctools.js?v=9bcbadda"></script>
     <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
     <script src="../_static/design-tabs.js?v=f930bc37"></script>
@@ -920,7 +920,7 @@ it is rounded up to the next power of 2.</p>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>capacity</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Total capacity in samples per channel. Rounded up to next power of 2.</p></li>
 <li><p><strong>channels</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Number of audio channels. Default is 1.</p></li>
-<li><p><strong>dtype</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensor_attributes.html#torch.dtype" title="(in PyTorch v2.15)"><em>torch.dtype</em></a>) – Data type for the buffer tensor. Default is <code class="docutils literal notranslate"><span class="pre">torch.float32</span></code>.</p></li>
+<li><p><strong>dtype</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensor_attributes.html#torch.dtype" title="(in PyTorch v2.16)"><em>torch.dtype</em></a>) – Data type for the buffer tensor. Default is <code class="docutils literal notranslate"><span class="pre">torch.float32</span></code>.</p></li>
 <li><p><strong>device</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Device for the buffer tensor. Default is <code class="docutils literal notranslate"><span class="pre">&quot;cpu&quot;</span></code>.</p></li>
 </ul>
 </dd>
@@ -1007,6 +1007,20 @@ to read overlapping frames.</p>
 </dd></dl>
 
 <dl class="py method">
+<dt class="sig sig-object py" id="torchfx.realtime.TensorRingBuffer.peek_into">
+<span class="sig-name descname"><span class="pre">peek_into</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dst</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/realtime/ring_buffer.html#TensorRingBuffer.peek_into"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.realtime.TensorRingBuffer.peek_into" title="Link to this definition">#</a></dt>
+<dd><p>Peek samples into a pre-allocated buffer <code class="docutils literal notranslate"><span class="pre">dst</span></code> without advancing read ptr.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>dst</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a>)</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="torchfx.realtime.TensorRingBuffer.read">
 <span class="sig-name descname"><span class="pre">read</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">num_samples</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/realtime/ring_buffer.html#TensorRingBuffer.read"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.realtime.TensorRingBuffer.read" title="Link to this definition">#</a></dt>
 <dd><p>Read samples from the buffer.</p>
@@ -1034,6 +1048,21 @@ to read overlapping frames.</p>
 <span class="go">50</span>
 </pre></div>
 </div>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="torchfx.realtime.TensorRingBuffer.read_into">
+<span class="sig-name descname"><span class="pre">read_into</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dst</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/realtime/ring_buffer.html#TensorRingBuffer.read_into"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.realtime.TensorRingBuffer.read_into" title="Link to this definition">#</a></dt>
+<dd><p>Read samples into a pre-allocated buffer <code class="docutils literal notranslate"><span class="pre">dst</span></code> of shape <code class="docutils literal notranslate"><span class="pre">(channels,</span> <span class="pre">N)</span></code>.</p>
+<p>Zero-allocation variant of <a class="reference internal" href="#torchfx.realtime.TensorRingBuffer.read" title="torchfx.realtime.TensorRingBuffer.read"><code class="xref py py-meth docutils literal notranslate"><span class="pre">read()</span></code></a> for real-time audio paths.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>dst</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a>)</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a></p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py method">
@@ -1203,8 +1232,10 @@ chain on each, and writes results to the output ring.</p>
 <dt class="sig sig-object py" id="torchfx.realtime.RealtimeProcessor.reset_state">
 <span class="sig-name descname"><span class="pre">reset_state</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/realtime/processor.html#RealtimeProcessor.reset_state"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.realtime.RealtimeProcessor.reset_state" title="Link to this definition">#</a></dt>
 <dd><p>Reset internal state: ring buffers and stateful effects.</p>
-<p>Useful after seeking in a file or switching audio sources. Safe
-to call while running, but typically called between sessions.</p>
+<p>Useful after seeking in a file or switching audio sources. When
+running, effect state reset is staged for the DSP worker thread so
+it never races with in-flight DSP; when stopped, buffers and state
+are cleared immediately.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>None</p>
@@ -1390,7 +1421,7 @@ or real-time playback.</p>
 <dd class="field-even"><p><em>Tensor</em> – Processed audio chunks of shape <code class="docutils literal notranslate"><span class="pre">(channels,</span> <span class="pre">chunk_size)</span></code>.</p>
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
-<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Generator" title="(in Python v3.15)"><em>Generator</em></a>[<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a>, None, None]</p>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/library/collections.abc.html#collections.abc.Generator" title="(in Python v3.15)"><em>Generator</em></a>[<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a>, None, None]</p>
 </dd>
 </dl>
 <p class="rubric">Examples</p>
@@ -1469,7 +1500,7 @@ from previous processing.</p>
 </section>
 <section id="cuda-graph-runner">
 <h3><a class="toc-backref" href="#id9" role="doc-backlink">CUDA Graph Runner</a><a class="headerlink" href="#cuda-graph-runner" title="Link to this heading">#</a></h3>
-<p>Captures a fixed-shape GPU filter forward into a <a class="reference external" href="https://docs.pytorch.org/docs/stable/generated/torch.cuda.CUDAGraph.html#torch.cuda.CUDAGraph" title="(in PyTorch v2.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">torch.cuda.CUDAGraph</span></code></a> and
+<p>Captures a fixed-shape GPU filter forward into a <a class="reference external" href="https://docs.pytorch.org/docs/stable/generated/torch.cuda.CUDAGraph.html#torch.cuda.CUDAGraph" title="(in PyTorch v2.16)"><code class="xref py py-class docutils literal notranslate"><span class="pre">torch.cuda.CUDAGraph</span></code></a> and
 replays it per chunk, collapsing the per-section kernel launches of an SOS cascade into a
 single graph launch. The win is largest in the short-chunk / realtime regime (up to ~4×
 lower per-chunk latency on an RTX 3070). Streaming DF1 state is carried across replays.</p>
@@ -1510,17 +1541,23 @@ the graph at capture time. Call <a class="reference internal" href="#torchfx.rea
 zero state (e.g. between files). The returned tensor from <a class="reference internal" href="#torchfx.realtime.CudaGraphRunner.run" title="torchfx.realtime.CudaGraphRunner.run"><code class="xref py py-meth docutils literal notranslate"><span class="pre">run()</span></code></a> is the
 module’s <em>shared</em> output buffer; clone it before the next <a class="reference internal" href="#torchfx.realtime.CudaGraphRunner.run" title="torchfx.realtime.CudaGraphRunner.run"><code class="xref py py-meth docutils literal notranslate"><span class="pre">run()</span></code></a>.</p>
 <dl class="py method">
+<dt class="sig sig-object py" id="torchfx.realtime.CudaGraphRunner.close">
+<span class="sig-name descname"><span class="pre">close</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/realtime/cuda_graph.html#CudaGraphRunner.close"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.realtime.CudaGraphRunner.close" title="Link to this definition">#</a></dt>
+<dd><p>Release the captured CUDA graph resources.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p>None</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="torchfx.realtime.CudaGraphRunner.reset_state">
 <span class="sig-name descname"><span class="pre">reset_state</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="../_modules/torchfx/realtime/cuda_graph.html#CudaGraphRunner.reset_state"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#torchfx.realtime.CudaGraphRunner.reset_state" title="Link to this definition">#</a></dt>
-<dd><p>Zero the captured streaming state in place to restart a new stream.</p>
+<dd><p>Zero all captured streaming state tensors in place to restart a new stream.</p>
 <p>Does not call <code class="docutils literal notranslate"><span class="pre">module.reset_state()</span></code> — that may drop coefficients or
-rebind the state buffers the graph was captured against; instead the
-existing state buffers are zeroed in place.</p>
-<p>Caveat: graph <em>continuation</em> is exact, but the very first chunk after a
-reset can show a small initial transient versus a never-run eager filter,
-because the capture warmup is baked into the recorded kernels. For exact
-fresh-stream behaviour, warm up the runner with input representative of the
-stream’s start (e.g. silence). The transient decays within a few samples.</p>
+rebind the state buffers the graph was captured against; instead every
+existing state tensor across <code class="docutils literal notranslate"><span class="pre">module.modules()</span></code> is zeroed in place.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p>None</p>
@@ -1535,10 +1572,10 @@ stream’s start (e.g. silence). The transient decays within a few samples.</p>
 <p>Returns the module’s shared output buffer (clone it before the next call).</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><p><strong>chunk</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a>)</p>
+<dd class="field-odd"><p><strong>chunk</strong> (<a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a>)</p>
 </dd>
 <dt class="field-even">Return type<span class="colon">:</span></dt>
-<dd class="field-even"><p><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.15)"><em>Tensor</em></a></p>
+<dd class="field-even"><p><a class="reference external" href="https://docs.pytorch.org/docs/stable/tensors.html#torch.Tensor" title="(in PyTorch v2.16)"><em>Tensor</em></a></p>
 </dd>
 </dl>
 </dd></dl>
@@ -1840,7 +1877,9 @@ is available, typically due to processing being faster than input.</p>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.advance_read"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.advance_read()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.clear"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.clear()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.peek"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.peek()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.peek_into"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.peek_into()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.read"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.read()</span></code></a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.read_into"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.read_into()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.write"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.write()</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.available_read"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.available_read</span></code></a></li>
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.TensorRingBuffer.available_write"><code class="docutils literal notranslate"><span class="pre">TensorRingBuffer.available_write</span></code></a></li>
@@ -1889,6 +1928,7 @@ is available, typically due to processing being faster than input.</p>
 </li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#cuda-graph-runner">CUDA Graph Runner</a><ul class="nav section-nav flex-column">
 <li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.CudaGraphRunner"><code class="docutils literal notranslate"><span class="pre">CudaGraphRunner</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.CudaGraphRunner.close"><code class="docutils literal notranslate"><span class="pre">CudaGraphRunner.close()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.CudaGraphRunner.reset_state"><code class="docutils literal notranslate"><span class="pre">CudaGraphRunner.reset_state()</span></code></a></li>
 <li class="toc-h5 nav-item toc-entry"><a class="reference internal nav-link" href="#torchfx.realtime.CudaGraphRunner.run"><code class="docutils literal notranslate"><span class="pre">CudaGraphRunner.run()</span></code></a></li>
 </ul>
