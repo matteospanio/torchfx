@@ -7,19 +7,17 @@ on:
     paths:
       - ".github/workflows/wheels.yml"
       - "pyproject.toml"
-      - "CMakeLists.txt"
-      - "src/torchfx/_csrc/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  # CPU wheels are pure Python (`py3-none-any`) — native CPU DSP kernels are
-  # provided by the pre-built `fluxion-dsp` abi3 wheel, so CPU installs have
-  # zero libtorch ABI coupling.
+  # TorchFX is 100% pure Python (`py3-none-any`) — both CPU and CUDA DSP
+  # kernels are provided by the pre-built `fluxion-dsp` abi3 wheel (embedded
+  # PTX + dynamic CUDA Driver API), so installs have zero libtorch ABI coupling.
   build-wheel:
-    name: Pure-Python CPU wheel
+    name: Pure-Python wheel
     runs-on: ubuntu-latest
 
     steps:
@@ -30,20 +28,18 @@ jobs:
           python-version: "3.12"
 
       - name: Install build tools
-        run: pip install build scikit-build-core setuptools
+        run: pip install build
 
       - name: Build pure-Python wheel
-        env:
-          TORCHFX_NO_CUDA: "1"
         run: |
-          python -m build --wheel --no-isolation --skip-dependency-check --config-setting=wheel.platlib=false
+          python -m build --wheel
           python -c '
           import glob, zipfile
           wheels = glob.glob("dist/*-py3-none-any.whl")
           assert len(wheels) == 1, f"Expected 1 py3-none-any wheel, got {wheels}"
           with zipfile.ZipFile(wheels[0]) as z:
               libs = [n for n in z.namelist() if n.endswith((".so", ".pyd", ".dll"))]
-              assert not libs, f"Unexpected compiled libs in CPU wheel: {libs}"
+              assert not libs, f"Unexpected compiled libs in wheel: {libs}"
           print("Verified pure-Python wheel:", wheels[0])
           '
 

@@ -5,11 +5,11 @@ name: Release
 # When the version field in pyproject.toml changes on master/main, this
 # workflow:
 #   1. creates and pushes a git tag matching the new version (e.g. v0.5.4),
-#   2. dispatches `wheels.yml` and `wheels-cuda.yml` against that tag.
+#   2. dispatches `wheels.yml` against that tag.
 #
-# Both wheel workflows then run with `github.ref == refs/tags/vX.Y.Z`, so
-# their existing `if: startsWith(github.ref, 'refs/tags/v')` publish gates
-# fire and they upload to PyPI / publish the CUDA wheel index.
+# The wheel workflow then runs with `github.ref == refs/tags/vX.Y.Z`, so
+# its `if: startsWith(github.ref, 'refs/tags/v')` publish gate fires and
+# uploads the universal pure-Python wheel + sdist to PyPI.
 #
 # The job is idempotent: if the tag already exists (re-running on a master
 # push that didn't bump the version), nothing happens.
@@ -21,7 +21,7 @@ on:
 
 permissions:
   contents: write   # create and push tags
-  actions: write    # dispatch wheels.yml / wheels-cuda.yml
+  actions: write    # dispatch wheels.yml
 
 jobs:
   release:
@@ -82,17 +82,10 @@ jobs:
           gh release create "$tag" --title "$tag" --notes-file release-notes.md --verify-tag
 
       # Tag pushes from GITHUB_TOKEN do not retrigger workflows, so kick the
-      # wheel builds off explicitly. Each runs with --ref pointing at the
-      # new tag, so github.ref inside wheels.yml/wheels-cuda.yml is
-      # refs/tags/vX.Y.Z and their publish gates fire.
-      - name: Dispatch CPU wheel build
+      # wheel build off explicitly with --ref pointing at the new tag so
+      # github.ref inside wheels.yml is refs/tags/vX.Y.Z and its publish gate fires.
+      - name: Dispatch pure-Python wheel build
         if: steps.check.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh workflow run wheels.yml --ref "v${{ steps.ver.outputs.version }}"
-
-      - name: Dispatch CUDA wheel build
-        if: steps.check.outputs.should_release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh workflow run wheels-cuda.yml --ref "v${{ steps.ver.outputs.version }}"

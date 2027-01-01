@@ -29,11 +29,11 @@ jobs:
         # create one.
         run: uv venv
 
-      - name: Install CPU-only PyTorch (build dependency)
+      - name: Install CPU-only PyTorch
         run: uv pip install torch --index-url https://download.pytorch.org/whl/cpu
 
-      - name: Install dependencies (builds C++ extension)
-        run: TORCHFX_NO_CUDA=1 uv sync --all-groups
+      - name: Install dependencies
+        run: uv sync --all-groups
 
       - name: Run sphinx doctests
         run: cd docs && uv run make doctest
